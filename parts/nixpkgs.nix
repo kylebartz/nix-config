@@ -3,9 +3,11 @@
   withSystem,
   ...
 }: {
-  imports = [inputs.pkgs-by-name-for-flake-parts.flakeModule];
-
-  perSystem = {system, ...}: {
+  perSystem = {
+    system,
+    pkgs,
+    ...
+  }: {
     _module.args.pkgs = import inputs.nixpkgs {
       inherit system;
       config = {
@@ -15,12 +17,13 @@
         inputs.nur.overlays.default
       ];
     };
-    pkgsDirectory = ../pkgs;
+
+    legacyPackages = import ../pkgs {inherit pkgs;};
   };
 
   flake = {
     overlays.default = final: prev: {
-      local = withSystem prev.stdenv.hostPlatform.system ({config, ...}: config.packages);
+      local = withSystem prev.stdenv.hostPlatform.system ({config, ...}: config.legacyPackages);
       inherit (inputs.nur.overlays.default final prev) nur;
     };
   };

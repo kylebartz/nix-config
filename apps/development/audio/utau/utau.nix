@@ -14,8 +14,8 @@
       "OpenUtau/Resamplers".source = let
         combinedDrv = pkgs.buildEnv {
           name = "openutau-resamplers";
-          paths = [
-            pkgs.local."openutau-resamplers/macres"
+          paths = with pkgs.local.openutau-resamplers; [
+            macres
           ];
         };
       in "${combinedDrv}/utau/resamplers";
