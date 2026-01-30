@@ -18,7 +18,7 @@
       ];
     };
 
-    legacyPackages = import ../pkgs {inherit pkgs;};
+    legacyPackages = import ../packages {inherit pkgs;};
   };
 
   flake = {

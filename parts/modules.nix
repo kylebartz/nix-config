@@ -5,7 +5,7 @@
 }: let
   inherit (flake-parts-lib) importApply;
 
-  modules = import ./../modules {inherit inputs importApply;};
+  modules = import ../modules {inherit inputs importApply;};
 in {
   imports = modules.flakeModules.all;
 
