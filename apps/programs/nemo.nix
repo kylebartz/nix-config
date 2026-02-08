@@ -17,6 +17,9 @@
     };
     stylix.targets.yazi.enable = true;
 
+    # Hides the desktop entries created by yazi
+    home.packages = [(pkgs.lib.hideDesktopEntries2 pkgs.yazi)];
+
     xdg.desktopEntries.nemo = {
       name = "File Manager";
       exec = "${pkgs.nemo-with-extensions}/bin/nemo";

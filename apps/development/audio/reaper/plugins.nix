@@ -15,7 +15,7 @@
   in {
     home.packages = with pkgs; [
       # Synths
-      vital
+      (pkgs.lib.hideDesktopEntries vital)
 
       # FX
     ];
