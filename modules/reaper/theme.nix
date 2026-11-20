@@ -1,12 +1,17 @@
 {
-  flake.modules.homeManager.development = {pkgs, ...}: {
-    # programs.reanix.extraConfig = {
-    #   "reaper.ini" = ''
-    #     ; Selected theme
-    #     [reaper]
-    #     lastthemefn5=${config.home.homeDirectory}/REAPER/ColorThemes/Reapertips.ReaperTheme
-    #   '';
-    # };
+  pkgs,
+  lib,
+  config,
+  ...
+}: let
+  cfg = config.programs.reaper;
+in {
+  config = lib.mkIf cfg.enable {
+    programs.reaper.settings = {
+      reaper = {
+        lastthemefn5 = "${config.xdg.configHome}/REAPER/ColorThemes/Reapertips.ReaperTheme";
+      };
+    };
 
     xdg.configFile = {
       "REAPER/ColorThemes/Reapertips.ReaperThemeZip".source = pkgs.nur.repos.mrtnvgr.reapertips-dark.override {
