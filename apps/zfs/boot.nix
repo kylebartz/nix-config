@@ -19,9 +19,6 @@
       # Creates systemd-cryptsetup@credstore
       luks.devices.credstore.device = "/dev/zvol/rpool/credstore";
 
-      # Must have systemd initrd to get this configuration to work
-      systemd.enable = lib.mkForce true;
-
       # Manually mount the LUKS credstore before rpool import to have the encryption secret available
       systemd.mounts = [
         {
