@@ -13,18 +13,10 @@
         "xpad"
         "mt76x2u"
       ];
-      extraModulePackages = with config.boot.kernelPackages; [
-        # Pinning to version 0.4.8 as 0.5.0 seems to not work with my dongle
-        (xone.overrideAttrs (prev: {
-          version = "0.4.8";
-          src = prev.src.override {
-            hash = "sha256-EXJBqzO4e2SJGrPvB0VYzIQf09uo5OfNdBQw5UqskYg=";
-          };
-        }))
-      ];
+      extraModulePackages = with config.boot.kernelPackages; [xone];
     };
 
-    hardware.firmware = [pkgs.xow_dongle-firmware];
+    hardware.firmware = [pkgs.xone-dongle-firmware];
     hardware.xpad-noone.enable = lib.mkDefault true;
   };
 }

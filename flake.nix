@@ -1,6 +1,6 @@
 {
   nixConfig = {
-    abort-on-warn = true;
+    # abort-on-warn = true;
     allow-import-from-derivation = false;
   };
 

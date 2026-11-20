@@ -5,7 +5,7 @@
       defaultProfiles = ["gpu-hq"];
       scripts = with pkgs.mpvScripts; [
         mpris
-        mpv-cheatsheet
+        mpv-cheatsheet-ng
       ];
     };
 
