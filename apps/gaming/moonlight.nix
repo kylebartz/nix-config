@@ -11,7 +11,7 @@
       "com.moonlight_stream.Moonlight" = {
         name = "Moonlight";
         comment = "Stream games and other applications from another PC running Sunshine or GeForce Experience";
-        exec = "env SDL_AUDIODRIVER=pulse moonlight";
+        exec = "env SDL_AUDIODRIVER=pulse QT_QPA_PLATFORM=xcb moonlight";
         icon = "moonlight";
         terminal = false;
         type = "Application";

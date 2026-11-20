@@ -68,6 +68,12 @@
           addKeysToAgent = "no";
         };
       };
+      extraConfig = "
+        Host mac
+          Hostname 192.168.1.197
+          Port 22
+          User kyle
+      ";
     };
   };
 }
