@@ -1,7 +1,6 @@
 {
   flake.modules.nixos.zfs = {
     config,
-    lib,
     host,
     utils,
     ...
@@ -33,7 +32,11 @@
             "systemd-cryptsetup@credstore.service"
           ];
           wantedBy = ["zfs-import-rpool.service"];
-          before = ["zfs-import-rpool.service"];
+          before = [
+            "zfs-import-rpool.service"
+            "initrd-switch-root.target"
+          ];
+          conflicts = ["initrd-switch-root.target"];
         }
       ];
 
@@ -66,35 +69,14 @@
           '';
         };
 
-        # We only need the credstore for boots, so lock it back up after we are done importing zfs
-        mask-credstore = {
-          description = "Clean up credstore";
-          after = ["zfs-import-rpool.service"];
-          wantedBy = ["initrd-switch-root.target"];
+        # We only need the credstore for importing zfs, so lock it back up before switching root.
+        # Declared as Conflicts instead of a script calling systemctl: nested systemctl stop/disable
+        # (and the daemon-reloads from mask) during the initrd-switch-root isolate could deadlock
+        # the job queue and hang the boot.
+        "systemd-cryptsetup@credstore" = {
+          overrideStrategy = "asDropin";
+          conflicts = ["initrd-switch-root.target"];
           before = ["initrd-switch-root.target"];
-          unitConfig.DefaultDependencies = "no";
-          serviceConfig.Type = "oneshot";
-          script = ''
-            systemctl disable --now credstore.mount
-            systemctl mask credstore.mount
-          '';
-        };
-        mask-cryptsetup-credstore = {
-          description = "Clean up cryptsetup of credstore";
-          after = [
-            "zfs-import-rpool.service"
-            "mask-credstore.service"
-          ];
-          wantedBy = ["initrd-switch-root.target"];
-          before = ["initrd-switch-root.target"];
-          unitConfig.DefaultDependencies = "no";
-          serviceConfig.Type = "oneshot";
-          script = ''
-            # stop via systemd rather than `systemd-cryptsetup detach`, which raced with
-            # systemd's own stop of this unit and failed with "No such device"
-            systemctl stop systemd-cryptsetup@credstore.service
-            systemctl mask systemd-cryptsetup@credstore.service
-          '';
         };
       };
     };
