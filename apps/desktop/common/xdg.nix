@@ -6,6 +6,8 @@
     # Enable the default user directories within home
     # Music, Videos, Desktop, Public, Pictures, Downloads, Documents, Templates
     xdg.userDirs.enable = true;
+    # keep exporting XDG_*_DIR session variables (legacy default before 26.05)
+    xdg.userDirs.setSessionVariables = true;
 
     # Hiding the Desktop directory since I prefer to not use it
     # alternatively can set it to NULL so XDG_DESKTOP_DIR is unset
