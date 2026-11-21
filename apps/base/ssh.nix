@@ -59,21 +59,20 @@
     programs.ssh = {
       enable = true;
       enableDefaultConfig = false;
-      matchBlocks = {
+      settings = {
         net = {
-          host = builtins.concatStringsSep " " hostnames;
-          forwardAgent = true;
+          header = "Host ${builtins.concatStringsSep " " hostnames}";
+          ForwardAgent = true;
+        };
+        mac = {
+          HostName = "192.168.1.197";
+          Port = 22;
+          User = "kyle";
         };
         "*" = {
-          addKeysToAgent = "no";
+          AddKeysToAgent = "no";
         };
       };
-      extraConfig = "
-        Host mac
-          Hostname 192.168.1.197
-          Port 22
-          User kyle
-      ";
     };
   };
 }

@@ -79,6 +79,8 @@ in {
     programs.firefox = {
       enable = true;
       package = pkgs.firefox-bin;
+      # keep legacy path; preservation persists .mozilla/firefox/default
+      configPath = ".mozilla/firefox";
 
       policies = {
         EnableTrackingProtection = {

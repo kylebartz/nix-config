@@ -17,9 +17,9 @@
     # For desktop users, enable 1pass as the default SSH agent
     # NOTE: the ssh agent needs to be manually started in the 1pass gui once
     programs.ssh = {
-      matchBlocks = {
+      settings = {
         "*" = {
-          identityAgent = "~/.1password/agent.sock";
+          IdentityAgent = "~/.1password/agent.sock";
         };
       };
     };

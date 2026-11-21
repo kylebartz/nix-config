@@ -4,7 +4,7 @@
     host,
     ...
   }: let
-    swww-random-wallpaper = pkgs.writeShellScript "swww-random-wallpaper" ''
+    awww-random-wallpaper = pkgs.writeShellScript "awww-random-wallpaper" ''
       #!/usr/bin/env bash
 
       INTERVAL=300
@@ -16,29 +16,29 @@
           done \
           | sort -n | cut -d':' -f2- \
           | while read -r img; do
-            swww img "$img" --transition-fps 60 --transition-type any
+            awww img "$img" --transition-fps 60 --transition-type any
             sleep $INTERVAL
           done
       done
     '';
   in {
-    services.swww = {
+    services.awww = {
       enable = true;
     };
 
-    systemd.user.services.swww-random-wallpaper = {
+    systemd.user.services.awww-random-wallpaper = {
       Unit = {
-        Description = "swww daemon to select a random wallpaper";
-        PartOf = ["swww.service"];
-        After = ["swww.service"];
+        Description = "awww daemon to select a random wallpaper";
+        PartOf = ["awww.service"];
+        After = ["awww.service"];
       };
 
       Service = {
-        ExecStart = "${swww-random-wallpaper} ${host.wallpaper-directory}";
+        ExecStart = "${awww-random-wallpaper} ${host.wallpaper-directory}";
         Restart = "on-failure";
       };
 
-      Install.WantedBy = ["swww.service"];
+      Install.WantedBy = ["awww.service"];
     };
   };
 }

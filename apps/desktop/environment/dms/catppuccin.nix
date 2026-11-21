@@ -3,6 +3,10 @@
     imports = [inputs.catppuccin.homeModules.catppuccin];
 
     catppuccin = {
+      # only the ports explicitly enabled below; enable is now a global toggle
+      enable = true;
+      autoEnable = false;
+
       accent = "mauve";
       flavor = "mocha";
 
