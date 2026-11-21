@@ -90,7 +90,9 @@
           unitConfig.DefaultDependencies = "no";
           serviceConfig.Type = "oneshot";
           script = ''
-            systemd-cryptsetup detach credstore
+            # stop via systemd rather than `systemd-cryptsetup detach`, which raced with
+            # systemd's own stop of this unit and failed with "No such device"
+            systemctl stop systemd-cryptsetup@credstore.service
             systemctl mask systemd-cryptsetup@credstore.service
           '';
         };
