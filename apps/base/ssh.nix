@@ -69,6 +69,11 @@
           Port = 22;
           User = "kyle";
         };
+        # Windows server (OpenSSH for Windows), woken via `babylon-wake`
+        babylon = {
+          HostName = "192.168.1.230";
+          User = "kyle";
+        };
         "*" = {
           AddKeysToAgent = "no";
         };
