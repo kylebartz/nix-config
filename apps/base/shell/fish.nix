@@ -28,7 +28,8 @@
         us = "systemctl --user";
         rs = "sudo systemctl";
 
-        babylon-wake = "wakeonlan -i 255.255.255.255 34:5a:60:61:8e:ea";
+        # babylon has two NICs; send to both since only one may be wake-capable
+        babylon-wake = "wakeonlan -i 255.255.255.255 34:5a:60:61:8e:ea 80:61:5f:10:e6:ad";
       };
       shellAbbrs = {
         find-root = "fd --one-file-system --base-directory / --type f --hidden --exclude \"{tmp}\"";
