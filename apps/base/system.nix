@@ -14,7 +14,7 @@
 
         autoUpgrade = {
           enable = false;
-          flake = "github:unleashurgeek/nix-config";
+          flake = "github:kylebartz/nix-config";
           allowReboot = true;
         };
       };
