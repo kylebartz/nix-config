@@ -17,6 +17,12 @@
       dockTransparency = 1;
       widgetTransparency = 1;
 
+      # Locking: DMS is the locker but never locks on its own; it follows logind Lock/Unlock,
+      # which the YubiKey presence services drive (apps/yubikey/presence-lock.nix)
+      loginctlLockIntegration = true;
+      lockBeforeSuspend = false;
+      acLockTimeout = 0;
+
       # Widget Settings
       use24HourClock = false;
       showSeconds = false;
