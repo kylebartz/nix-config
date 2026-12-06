@@ -23,6 +23,8 @@
         };
       };
     };
+    # IdentityAgent only covers OpenSSH; ssh-add, git ssh signing and libssh/go-ssh tools read this
+    home.sessionVariables.SSH_AUTH_SOCK = "$HOME/.1password/agent.sock";
 
     # Hyprland configuration options + bindings
     wayland.windowManager.hyprland.settings = {
