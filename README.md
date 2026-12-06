@@ -21,21 +21,6 @@
       - Games
       - Code / Workspaces / Projects
 
-#### Music Hobby things
-
-- reaper
-  - home module
-  - reaper-sws-extension
-  - reaper-reapack-extension
-  - reaper-imgui-extension
-  - reaper-reascript-extension
-- amplesound guitar declaritive install
-- openutau
-  - home module (copy config on home activation?)
-  - move singers to packages
-  - hardcode audio settings
-  - create packages for the remaining singers (advanced packaging for multiple accents?)
-
 #### Desktop Setup Things
 
 - thunderbird

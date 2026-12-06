@@ -14,11 +14,7 @@
     ];
   };
 
-  homeModules = rec {
-    reaper = import ./reaper;
-
-    all = [
-      reaper
-    ];
+  homeModules = {
+    all = [];
   };
 }
