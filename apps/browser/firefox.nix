@@ -76,6 +76,30 @@ in {
       profileNames = [profile];
     };
 
+    # Google SSO popups (window.open) map as an ordinary "Mozilla Firefox" toplevel,
+    # indistinguishable from Ctrl+N, and only get their real title ~0.3s later, so a
+    # static window_rule can't catch them. Float + center them once the title lands.
+    wayland.windowManager.hyprland.settings.on = [
+      {
+        _args = [
+          "window.title"
+          (pkgs.lib.generators.mkLuaInline ''
+            (function()
+              local handled = {}
+              return function(w)
+                if not w or w.class ~= "firefox" or handled[w.address] then return end
+                if not w.title:find("^Sign in %- Google Accounts") then return end
+                handled[w.address] = true
+                local sel = "address:" .. w.address
+                hl.dispatch(hl.dsp.window.float({ action = "enable", window = sel }))
+                hl.dispatch(hl.dsp.window.resize({ x = 700, y = 900, window = sel }))
+                hl.dispatch(hl.dsp.window.center({ window = sel }))
+              end
+            end)()'')
+        ];
+      }
+    ];
+
     programs.firefox = {
       enable = true;
       package = pkgs.firefox-bin;
