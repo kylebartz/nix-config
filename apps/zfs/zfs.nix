@@ -4,7 +4,7 @@
       supportedFilesystems.zfs = true;
 
       zfs = {
-        allowHibernation = false;
+        unsafeAllowHibernation = false;
         forceImportRoot = false;
       };
     };

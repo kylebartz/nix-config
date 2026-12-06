@@ -28,10 +28,7 @@
         };
         login.enableGnomeKeyring = lib.mkForce false;
 
-        greetd.u2fAuth = true;
-        greetd.rules.auth.u2f = {
-          control = lib.mkForce "sufficient";
-        };
+        # greetd substacks `login` (nixpkgs 26.11+), which already has u2f as sufficient
         sudo.u2fAuth = true;
         polkit-1.u2fAuth = true;
       };

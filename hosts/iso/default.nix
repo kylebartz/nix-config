@@ -12,6 +12,9 @@
       squashfsCompression = "zstd -Xcompression-level 3";
     };
 
+    # installer never boots from zfs; opt into the 26.11+ default
+    boot.zfs.forceImportRoot = false;
+
     systemd = {
       services.sshd.wantedBy = lib.mkForce ["multi-user.target"];
       targets = {
