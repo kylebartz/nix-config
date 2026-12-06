@@ -29,6 +29,11 @@
         type = lib.types.int;
         default = 0;
       };
+      bitdepth = lib.mkOption {
+        type = lib.types.enum [8 10];
+        default = 8;
+        description = "Output bit depth; 10 avoids gradient banding on panels that support it.";
+      };
       enabled = lib.mkOption {
         type = lib.types.bool;
         default = true;

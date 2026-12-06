@@ -17,6 +17,18 @@
         type = "Application";
         categories = ["Qt" "Game"];
       };
+
+      # Native Wayland launch for HDR streams. XWayland (above) has no HDR path, but Discord can
+      # only capture the window when Moonlight runs under XWayland, so keep both.
+      "com.moonlight_stream.Moonlight.hdr" = {
+        name = "Moonlight (HDR)";
+        comment = "Moonlight on native Wayland, for HDR streams (not capturable by Discord)";
+        exec = "env SDL_AUDIODRIVER=pulse moonlight";
+        icon = "moonlight";
+        terminal = false;
+        type = "Application";
+        categories = ["Qt" "Game"];
+      };
     };
 
     # Hyprland configuration options + bindings

@@ -40,8 +40,12 @@
         middle_click_paste = false;
 
         # variable refresh rate (vfr moved to debug.vfr and defaults to on)
-        vrr = 1;
+        # 2 = fullscreen only: VRR on a mostly idle desktop makes OLED panels flicker
+        vrr = 2;
       };
+
+      # Let fullscreen games scan out directly, skipping a composition pass
+      render.direct_scanout = 2;
 
       dwindle = {
         # pseudotile was removed; pseudo-tiling is always available via the pseudo dispatcher

@@ -12,7 +12,7 @@
                 mode = "${toString m.width}x${toString m.height}@${toString m.refreshRate}";
                 position = "${toString m.x}x${toString m.y}";
                 scale = 1;
-                inherit (m) transform;
+                inherit (m) transform bitdepth;
               }
               else {
                 output = m.name;
