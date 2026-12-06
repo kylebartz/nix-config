@@ -74,6 +74,12 @@
           HostName = "192.168.1.230";
           User = "kyle";
         };
+        # Debian dev box (Proxmox LXC 122); homelab/infra work happens here
+        dev = {
+          HostName = "dev.kyle.fail";
+          User = "dev";
+          ForwardAgent = true;
+        };
         "*" = {
           AddKeysToAgent = "no";
         };
