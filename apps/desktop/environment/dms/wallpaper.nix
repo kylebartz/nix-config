@@ -9,6 +9,11 @@
 
       INTERVAL=300
 
+      # awww-daemon may not have created its socket yet when this starts alongside it
+      until awww query >/dev/null 2>&1; do
+        sleep 0.5
+      done
+
       while true; do
         find "$1" -type f \
           | while read -r img; do

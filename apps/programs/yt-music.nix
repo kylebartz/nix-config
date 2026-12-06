@@ -5,8 +5,12 @@
     ];
 
     wayland.windowManager.hyprland.settings = {
-      windowrule = [
-        "float on, animation popout, match:class com.github.th_ch.youtube_music"
+      window_rule = [
+        {
+          match.class = "com.github.th_ch.youtube_music";
+          float = true;
+          animation = "popout";
+        }
       ];
     };
 

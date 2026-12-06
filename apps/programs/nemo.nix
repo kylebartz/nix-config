@@ -100,11 +100,17 @@
 
     wayland.windowManager.hyprland.settings = {
       bind = [
-        "$MOD, E, exec, app2unit -- nemo"
+        (pkgs.lib.hypr.bind "SUPER + E" (pkgs.lib.hypr.exec "app2unit -- nemo"))
       ];
 
-      windowrule = [
-        "float on, match:class nemo, match:title ^(.* Properties)"
+      window_rule = [
+        {
+          match = {
+            class = "nemo";
+            title = "^(.* Properties)";
+          };
+          float = true;
+        }
       ];
     };
   };

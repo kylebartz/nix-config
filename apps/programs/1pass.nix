@@ -13,7 +13,7 @@
     ];
   };
 
-  flake.modules.homeManager.programs = {
+  flake.modules.homeManager.programs = {pkgs, ...}: {
     # For desktop users, enable 1pass as the default SSH agent
     # NOTE: the ssh agent needs to be manually started in the 1pass gui once
     programs.ssh = {
@@ -26,16 +26,19 @@
 
     # Hyprland configuration options + bindings
     wayland.windowManager.hyprland.settings = {
-      exec-once = [
-        "sleep 1 && app2unit -s s -- 1password --silent"
+      on = [
+        (pkgs.lib.hypr.execOnce "sleep 1 && app2unit -s s -- 1password --silent")
       ];
 
-      windowrule = [
-        "float on, match:class 1password"
+      window_rule = [
+        {
+          match.class = "1password";
+          float = true;
+        }
       ];
 
       bind = [
-        "CTRL SHIFT, Space, exec, app2unit -- 1password --quick-access"
+        (pkgs.lib.hypr.bind "CTRL + SHIFT + Space" (pkgs.lib.hypr.exec "app2unit -- 1password --quick-access"))
       ];
     };
   };

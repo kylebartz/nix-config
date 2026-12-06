@@ -21,8 +21,11 @@
 
     # Hyprland configuration options + bindings
     wayland.windowManager.hyprland.settings = {
-      windowrule = [
-        "idle_inhibit fullscreen, match:class com.moonlight_stream.Moonlight"
+      window_rule = [
+        {
+          match.class = "com.moonlight_stream.Moonlight";
+          idle_inhibit = "fullscreen";
+        }
       ];
     };
 

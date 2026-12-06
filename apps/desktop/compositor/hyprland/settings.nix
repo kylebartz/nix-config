@@ -1,6 +1,6 @@
 {
   flake.modules.homeManager.desktop-hyprland = {
-    wayland.windowManager.hyprland.settings = {
+    wayland.windowManager.hyprland.settings.config = {
       general = {
         layout = "dwindle";
 
@@ -39,13 +39,12 @@
         key_press_enables_dpms = true;
         middle_click_paste = false;
 
-        # variable refresh rate
-        vfr = true;
+        # variable refresh rate (vfr moved to debug.vfr and defaults to on)
         vrr = 1;
       };
 
       dwindle = {
-        pseudotile = true;
+        # pseudotile was removed; pseudo-tiling is always available via the pseudo dispatcher
         preserve_split = true;
       };
 

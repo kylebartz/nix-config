@@ -1,13 +1,36 @@
 {
   flake.modules.homeManager.desktop-hyprland = {pkgs, ...}: let
+    inherit (pkgs.lib.hypr) bind bindOpts dsp exec;
+
     brightnessctl = "${pkgs.brightnessctl}/bin/brightnessctl";
     playerctl = "${pkgs.playerctl}/bin/playerctl";
     wpctl = "${pkgs.wireplumber}/bin/wpctl";
+
+    # Same binding for both arrow keys and hjkl
+    directions = {
+      left = ["LEFT" "H"];
+      right = ["RIGHT" "L"];
+      up = ["UP" "K"];
+      down = ["DOWN" "J"];
+    };
+    forDirections = f:
+      builtins.concatLists (pkgs.lib.mapAttrsToList (dir: keys: map (key: f dir key) keys) directions);
+
+    resizeDelta = {
+      left = "x = -20, y = 0";
+      right = "x = 20, y = 0";
+      up = "x = 0, y = -20";
+      down = "x = 0, y = 20";
+    };
+
+    locked = {locked = true;};
+    lockedRepeat = {
+      locked = true;
+      repeating = true;
+    };
   in {
     wayland.windowManager.hyprland.settings = {
-      "$MOD" = "SUPER";
-
-      input = {
+      config.input = {
         numlock_by_default = true;
 
         # Must click a window to change focus, including floating windows
@@ -21,90 +44,61 @@
           natural_scroll = true;
           clickfinger_behavior = true;
           disable_while_typing = true;
-          tap-to-click = false;
-          tap-and-drag = false;
+          tap_to_click = false;
+          tap_and_drag = false;
         };
       };
 
-      # Mouse bindings to drag windows
-      bindm = [
-        "$MOD, mouse:272, movewindow"
-        "$MOD, mouse:273, resizewindow"
-      ];
+      bind =
+        [
+          # Mouse bindings to drag windows
+          (bindOpts "SUPER + mouse:272" (dsp "window.drag()") {mouse = true;})
+          (bindOpts "SUPER + mouse:273" (dsp "window.resize()") {mouse = true;})
 
-      bind = [
-        # Core Bindings
-        "$MOD, Q, killactive"
-        "$MOD, F, fullscreen"
-        "$MOD, Space, togglefloating"
-        "$MOD, X, togglesplit,"
-        "$MOD, P, pseudo,"
-        "$MOD, G, togglegroup"
+          # Core Bindings
+          (bind "SUPER + Q" (dsp "window.close()"))
+          (bind "SUPER + F" (dsp "window.fullscreen()"))
+          (bind "SUPER + Space" (dsp "window.float()"))
+          (bind "SUPER + X" (dsp ''layout("togglesplit")''))
+          (bind "SUPER + P" (dsp "window.pseudo()"))
+          (bind "SUPER + G" (dsp "group.toggle()"))
 
-        # Terminal launch actions (uses xdg-terminal-exec spec)
-        "$MOD, T, exec, xdg-terminal-exec"
-        "$MOD ALT, T, exec, xdg-terminal-exec --app-id=floating.terminal"
-        "$MOD, Return, exec, xdg-terminal-exec"
-        "$MOD ALT, Return, exec, xdg-terminal-exec --app-id=floating.terminal"
+          # Terminal launch actions (uses xdg-terminal-exec spec)
+          (bind "SUPER + T" (exec "xdg-terminal-exec"))
+          (bind "SUPER + ALT + T" (exec "xdg-terminal-exec --app-id=floating.terminal"))
+          (bind "SUPER + Return" (exec "xdg-terminal-exec"))
+          (bind "SUPER + ALT + Return" (exec "xdg-terminal-exec --app-id=floating.terminal"))
 
-        # Scroll switch between workspaces on a monitor
-        "$MOD, mouse_down, workspace, e+1"
-        "$MOD, mouse_up, workspace, e-1"
+          # Scroll switch between workspaces on a monitor
+          (bind "SUPER + mouse_down" (dsp ''focus({ workspace = "e+1" })''))
+          (bind "SUPER + mouse_up" (dsp ''focus({ workspace = "e-1" })''))
 
-        # Swap to next/prev position
-        "$MOD, TAB, cyclenext"
-        "$MOD, TAB, bringactivetotop"
-        "$MOD, TAB, changegroupactive"
-
+          # Swap to next/prev position
+          (bind "SUPER + TAB" (dsp "window.cycle_next()"))
+          (bind "SUPER + TAB" (dsp "window.bring_to_top()"))
+          (bind "SUPER + TAB" (dsp "group.next()"))
+        ]
         # Move Window or Group (arrow keys & hjkl)
-        "$MOD SHIFT, LEFT,   movewindoworgroup, l"
-        "$MOD SHIFT, RIGHT,  movewindoworgroup, r"
-        "$MOD SHIFT, UP,     movewindoworgroup, u"
-        "$MOD SHIFT, DOWN,   movewindoworgroup, d"
-        "$MOD SHIFT, H,      movewindoworgroup, l"
-        "$MOD SHIFT, J,      movewindoworgroup, d"
-        "$MOD SHIFT, K,      movewindoworgroup, u"
-        "$MOD SHIFT, L,      movewindoworgroup, r"
-
+        ++ forDirections (dir: key: bind "SUPER + SHIFT + ${key}" (dsp ''window.move({ direction = "${dir}", group_aware = true })''))
         # Focus Window (arrow keys & hjkl)
-        "$MOD, LEFT,   movefocus, l"
-        "$MOD, RIGHT,  movefocus, r"
-        "$MOD, UP,     movefocus, u"
-        "$MOD, DOWN,   movefocus, d"
-        "$MOD, K,      movefocus, u"
-        "$MOD, J,      movefocus, d"
-        "$MOD, L,      movefocus, r"
-        "$MOD, H,      movefocus, l"
-      ];
-
-      binde = [
+        ++ forDirections (dir: key: bind "SUPER + ${key}" (dsp ''focus({ direction = "${dir}" })''))
         # Resize Window (arrow keys & hjkl)
-        "$MOD CTRL, LEFT,   resizeactive, -20 0"
-        "$MOD CTRL, RIGHT,  resizeactive, 20 0"
-        "$MOD CTRL, UP,     resizeactive, 0 -20"
-        "$MOD CTRL, DOWN,   resizeactive, 0 20"
-        "$MOD CTRL, K,      resizeactive, 0 -20"
-        "$MOD CTRL, J,      resizeactive, 0 20"
-        "$MOD CTRL, L,      resizeactive, 20 0"
-        "$MOD CTRL, H,      resizeactive, -20 0"
-      ];
+        ++ forDirections (dir: key:
+          bindOpts "SUPER + CTRL + ${key}" (dsp "window.resize({ ${resizeDelta.${dir}}, relative = true })") {repeating = true;})
+        ++ [
+          # Hardware controls
+          (bindOpts "XF86AudioMute" (exec "${wpctl} set-mute @DEFAULT_SINK@ toggle") locked)
+          (bindOpts "XF86AudioMicMute" (exec "${wpctl} set-mute @DEFAULT_SOURCE@ toggle") locked)
+          (bindOpts "XF86AudioNext" (exec "${playerctl} next") locked)
+          (bindOpts "XF86AudioPlay" (exec "${playerctl} play-pause") locked)
+          (bindOpts "XF86AudioPrev" (exec "${playerctl} previous") locked)
 
-      bindl = [
-        # Hardware controls
-        ",XF86AudioMute, exec, ${wpctl} set-mute @DEFAULT_SINK@ toggle"
-        ",XF86AudioMicMute, exec, ${wpctl} set-mute @DEFAULT_SOURCE@ toggle"
-        ",XF86AudioNext, exec, ${playerctl} next"
-        ",XF86AudioPlay, exec, ${playerctl} play-pause"
-        ",XF86AudioPrev, exec, ${playerctl} previous"
-      ];
-
-      bindle = [
-        # Hardware controls (repeatable)
-        ",XF86MonBrightnessUp, exec, ${brightnessctl} set 5%+"
-        ",XF86MonBrightnessDown, exec, ${brightnessctl} set 5%-"
-        ",XF86AudioRaiseVolume, exec, ${wpctl} set-volume @DEFAULT_SINK@ 5%+"
-        ",XF86AudioLowerVolume, exec, ${wpctl} set-volume @DEFAULT_SINK@ 5%-"
-      ];
+          # Hardware controls (repeatable)
+          (bindOpts "XF86MonBrightnessUp" (exec "${brightnessctl} set 5%+") lockedRepeat)
+          (bindOpts "XF86MonBrightnessDown" (exec "${brightnessctl} set 5%-") lockedRepeat)
+          (bindOpts "XF86AudioRaiseVolume" (exec "${wpctl} set-volume @DEFAULT_SINK@ 5%+") lockedRepeat)
+          (bindOpts "XF86AudioLowerVolume" (exec "${wpctl} set-volume @DEFAULT_SINK@ 5%-") lockedRepeat)
+        ];
     };
   };
 }

@@ -5,22 +5,29 @@
         if builtins.length host.monitors > 0
         then
           map (
-            m: let
-              resolution = "${toString m.width}x${toString m.height}@${toString m.refreshRate}";
-              position = "${toString m.x}x${toString m.y}";
-              transform = "transform,${toString m.transform}";
-            in "${m.name},${
+            m:
               if m.enabled
-              then "${resolution},${position},1"
-              else "disable"
-            },${
-              if m.enabled
-              then "${transform}"
-              else ""
-            }"
+              then {
+                output = m.name;
+                mode = "${toString m.width}x${toString m.height}@${toString m.refreshRate}";
+                position = "${toString m.x}x${toString m.y}";
+                scale = 1;
+                inherit (m) transform;
+              }
+              else {
+                output = m.name;
+                disabled = true;
+              }
           )
           host.monitors
-        else [",highres,auto,1"];
+        else [
+          {
+            output = "";
+            mode = "highres";
+            position = "auto";
+            scale = 1;
+          }
+        ];
     };
   };
 }

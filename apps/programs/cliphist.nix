@@ -28,13 +28,19 @@
 
     # Wayland settings for copyq + history keybindings
     wayland.windowManager.hyprland.settings = {
-      bind = [
-        "$MOD, V, exec, ghostty --class=floating.terminal --confirm-close-surface=false -e chist"
-        "$MOD CTRL, V, exec, app2unit -- copyq toggle"
+      bind = with pkgs.lib.hypr; [
+        (bind "SUPER + V" (exec "ghostty --class=floating.terminal --confirm-close-surface=false -e chist"))
+        (bind "SUPER + CTRL + V" (exec "app2unit -- copyq toggle"))
       ];
 
-      windowrule = [
-        "float on, size (monitor_w*0.25) (monitor_h*0.8), move ((monitor_w*0.74)) ((monitor_h*0.1)), animation popout, match:class copyq"
+      window_rule = [
+        {
+          match.class = "copyq";
+          float = true;
+          size = "(monitor_w*0.25) (monitor_h*0.8)";
+          move = "(monitor_w*0.74) (monitor_h*0.1)";
+          animation = "popout";
+        }
       ];
     };
 

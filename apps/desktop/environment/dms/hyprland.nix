@@ -1,98 +1,150 @@
 {
-  flake.modules.homeManager.desktop-dms = {
-    wayland.windowManager.hyprland.settings = {
-      general = {
-        gaps_in = 4;
-        gaps_out = 4;
-        border_size = 0;
-      };
+  flake.modules.homeManager.desktop-dms = {pkgs, ...}: let
+    inherit (pkgs.lib.hypr) bind exec;
 
-      decoration = {
-        rounding = 10;
-        dim_special = 0.3;
+    bezier = name: x0: y0: x1: y1: {
+      _args = [
+        name
+        {
+          type = "bezier";
+          points = [[x0 y0] [x1 y1]];
+        }
+      ];
+    };
 
-        # Default opacity settings for this DE
-        # Setting to 1.0 to instead use window rules to configure opacity
-        active_opacity = 1.0;
-        inactive_opacity = 1.0;
-        fullscreen_opacity = 1.0;
-
-        # Blur behind transparency
-        blur = {
-          enabled = true;
-          new_optimizations = true;
-          ignore_opacity = true;
-          special = true;
-          xray = false;
-          size = 6;
-          passes = 2;
-          # noise = 0.02;
-          contrast = 1.1;
-          vibrancy = 0.2;
-          vibrancy_darkness = 0.3;
-        };
-
-        # Shadow
-        shadow = {
-          enabled = true;
-          range = 40;
-          render_power = 5;
-          offset = "0 5";
-        };
-      };
-
-      animations = {
+    animation = leaf: speed: curve: style:
+      {
+        inherit leaf speed;
         enabled = true;
+        bezier = curve;
+      }
+      // (
+        if style == null
+        then {}
+        else {inherit style;}
+      );
 
-        bezier = [
-          "customBezier, 0.05, 0.9, 0.1, 1.05"
-          "easeoutquad, 0.25, 0.46, 0.45, 0.94"
-          "easeinoutcirc, 0.785, 0.135, 0.15, 0.86"
-        ];
+    dmsMenus = "^dms:(color-picker|clipboard|spotlight|settings)$";
+  in {
+    wayland.windowManager.hyprland.settings = {
+      config = {
+        general = {
+          gaps_in = 4;
+          gaps_out = 4;
+          border_size = 0;
+        };
 
-        animation = [
-          "border, 1, 5, easeoutquad"
+        decoration = {
+          rounding = 10;
+          dim_special = 0.3;
 
-          "fadeIn, 1, 3, easeoutquad"
-          "fadeOut, 1, 3, easeoutquad"
-          "fadeLayers, 1, 3, easeoutquad"
-          "fadeSwitch, 1, 5, easeoutquad"
+          # Default opacity settings for this DE
+          # Setting to 1.0 to instead use window rules to configure opacity
+          active_opacity = 1.0;
+          inactive_opacity = 1.0;
+          fullscreen_opacity = 1.0;
 
-          "layers, 1, 3, easeinoutcirc, slide"
+          # Blur behind transparency
+          blur = {
+            enabled = true;
+            new_optimizations = true;
+            ignore_opacity = true;
+            special = true;
+            xray = false;
+            size = 6;
+            passes = 2;
+            # noise = 0.02;
+            contrast = 1.1;
+            vibrancy = 0.2;
+            vibrancy_darkness = 0.3;
+          };
 
-          "windowsIn, 1, 5, easeoutquad, slide"
-          "windowsOut, 1, 5, easeoutquad, slide"
-          "windowsMove, 1, 5, easeinoutcirc, slide"
+          # Shadow
+          shadow = {
+            enabled = true;
+            range = 40;
+            render_power = 4; # max is 4
+            offset = [0 5];
+          };
+        };
 
-          "workspaces, 1, 3, easeinoutcirc, slideFade"
-          "specialWorkspace, 1, 3, easeinoutcirc, slideFade"
-        ];
+        animations.enabled = true;
       };
+
+      curve = [
+        (bezier "customBezier" 0.05 0.9 0.1 1.05)
+        (bezier "easeoutquad" 0.25 0.46 0.45 0.94)
+        (bezier "easeinoutcirc" 0.785 0.135 0.15 0.86)
+      ];
+
+      animation = [
+        (animation "border" 5 "easeoutquad" null)
+
+        (animation "fadeIn" 3 "easeoutquad" null)
+        (animation "fadeOut" 3 "easeoutquad" null)
+        (animation "fadeLayers" 3 "easeoutquad" null)
+        (animation "fadeSwitch" 5 "easeoutquad" null)
+
+        (animation "layers" 3 "easeinoutcirc" "slide")
+
+        (animation "windowsIn" 5 "easeoutquad" "slide")
+        (animation "windowsOut" 5 "easeoutquad" "slide")
+        (animation "windowsMove" 5 "easeinoutcirc" "slide")
+
+        (animation "workspaces" 3 "easeinoutcirc" "slidefade")
+        (animation "specialWorkspace" 3 "easeinoutcirc" "slidefade")
+      ];
 
       bind = [
-        "$MOD, R, exec, dms ipc call spotlight toggle"
+        (bind "SUPER + R" (exec "dms ipc call spotlight toggle"))
       ];
 
-      layerrule = [
-        "animation popin, match:namespace dms:osd"
-        "above_lock 1, match:namespace dms:osd"
-
-        "dim_around on, match:namespace dms:(color-picker|clipboard|spotlight|settings)"
-        "animation popin, match:namespace dms:(color-picker|clipboard|spotlight|settings)"
+      layer_rule = [
+        {
+          match.namespace = "^dms:osd$";
+          animation = "popin";
+          above_lock = 1;
+        }
+        {
+          match.namespace = dmsMenus;
+          dim_around = true;
+          animation = "popin";
+        }
       ];
 
-      windowrule = [
+      window_rule = [
         # Opacity Rules
-        "opacity 1.00 0.8, match:float 0" # reduce opacity of inactive non-floating windows
-        "opacity 0.95 0.8, match:float 1" # floating windows have less opacity when active
+        {
+          # reduce opacity of inactive non-floating windows
+          match.float = false;
+          opacity = "1.00 0.8";
+        }
+        {
+          # floating windows have less opacity when active
+          match.float = true;
+          opacity = "0.95 0.8";
+        }
 
-        # Application opacity ruiles
-
-        "idle_inhibit fullscreen, match:class ^(firefox)$"
-        "float on, match:class ^(org.quickshell)$"
+        # Application rules
+        {
+          match.class = "^(firefox)$";
+          idle_inhibit = "fullscreen";
+        }
+        {
+          match.class = "^(org.quickshell)$";
+          float = true;
+        }
 
         # Float, Pin, and remove opacity for Picture-in-Picture from browsers
-        "float on, pin on, opacity 1, match:title ^(Picture-in-Picture)$, match:class ^(zen|zen-beta|floorp|firefox)$"
+        {
+          match = {
+            title = "^(Picture-in-Picture)$";
+            class = "^(zen|zen-beta|floorp|firefox)$";
+          };
+          float = true;
+          pin = true;
+          opacity = "1.0";
+        }
       ];
     };
   };
