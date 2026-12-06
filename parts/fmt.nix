@@ -43,7 +43,7 @@
     };
 
     pre-commit.settings.hooks.nix-fmt = {
-      enable = false;
+      enable = true;
       entry = lib.getExe self'.formatter;
     };
   };
