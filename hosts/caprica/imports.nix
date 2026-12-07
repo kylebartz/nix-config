@@ -8,6 +8,7 @@
     browser
     gaming
     yubikey
+    tailscale
   ];
 
   hosts.nixos.caprica.users = {
