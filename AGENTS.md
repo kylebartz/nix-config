@@ -1,0 +1,99 @@
+# Agent guide
+
+NixOS + Home Manager flake for Kyle's machines. Read this before changing anything.
+
+## Hosts
+
+| Host      | What                                                                                         |
+| --------- | -------------------------------------------------------------------------------------------- |
+| `caprica` | Primary desktop and **the machine you are probably running on**. Hyprland + DMS, 3 monitors. |
+| `mars`    | Real NixOS host that is usually offline. Must still evaluate; never deploy to it.            |
+| `iso`     | Installer image (`task build:iso`).                                                          |
+
+## Layout (dendritic flake-parts)
+
+`flake.nix` runs `import-tree` over `parts/`, `hosts/` and `apps/`: **every `.nix` file there is a
+flake-parts module, imported automatically**. Paths containing `/_` are skipped (e.g.
+`apps/browser/_settings.nix` are plain helpers imported by `firefox.nix`).
+
+- `apps/<feature>/*.nix` define aspects: `flake.modules.nixos.<name>` and
+  `flake.modules.homeManager.<name>`. Files assigning the same name merge, so one file can hold
+  both the NixOS and HM side of a feature.
+- `base` (nixos + homeManager) is applied to every host. Every other aspect is opt-in per host in
+  `hosts/<host>/imports.nix`. A new aspect does nothing until a host lists it.
+- `hosts/<host>/*.nix` set `hosts.nixos.<host>.{modules,users,module,...}`; wiring is in
+  `parts/host-configurations.nix`. Host-level knobs are declared via `hosts.options`
+  (e.g. `apps/desktop/options.nix`: `monitors`, `compositor`, `environment`) and read inside
+  modules through the `host` special arg.
+- `desktop` is a selector: it imports `desktop-${host.compositor}` and `desktop-${host.environment}`.
+- `modules/` holds traditional option modules (currently `preserve`), injected by
+  `parts/modules.nix`.
+- `libs/` is merged into `pkgs.lib` (e.g. `pkgs.lib.hypr.*` helpers); `packages/` is exposed as
+  `pkgs.local.*`; `pkgs.stable` is nixos-25.11; `pkgs.nur` is NUR. Unfree is allowed.
+- Hyprland is configured in **Lua** (Hyprland 0.57, HM `configType = "lua"`): `settings.<name>`
+  renders as `hl.<name>(...)`. Use `pkgs.lib.hypr` helpers and `lib.generators.mkLuaInline`.
+
+## Things that will bite you
+
+- **Root and home are ephemeral** (ZFS rollback + preservation). Anything that must survive a
+  reboot needs persisting: HM side `home.preserve.directories = [...]`, NixOS side
+  `preserve.system` / `preserve.users` (see `apps/base/preservation.nix`). Forgetting this looks
+  fine until the next reboot.
+- **Flake eval only sees files git knows about.** `git add` (or `git add -N`) new files before
+  building, or they silently don't exist.
+- `allow-import-from-derivation = false`; don't introduce IFD.
+- Home Manager refuses to activate if a managed file was replaced by a real file
+  ("would be clobbered"). Find what rewrote it and fix the cause; don't just add `force = true`.
+- Secrets are `sops-nix` (`*.sops.yaml`, recipients in `.sops.yaml`, host keys derived from SSH
+  host keys). **Never decrypt, print or read secrets, and never touch private keys.** If a secret
+  needs changing, tell Kyle what to edit.
+- The `apps/desktop/environment/*` shells (DMS, noctalia, simple) are alternatives; only the one
+  the host selects is active.
+
+## Validate
+
+```sh
+nix fmt                                   # treefmt: alejandra, deadnix, statix, prettier, ...
+nix build --no-link .#nixosConfigurations.caprica.config.system.build.toplevel
+nix eval  .#nixosConfigurations.caprica.config.<path>
+nix eval  .#nixosConfigurations.caprica.config.home-manager.users.kyle.<path>
+task nix:check                            # nix flake check, all hosts
+```
+
+When touching `base` or anything `mars` imports, also build `mars` (eval is enough if it's slow).
+The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit again.
+
+## Deploy
+
+- Agents **may** run `nh os switch .` on caprica to apply and verify a change. Build first; switch
+  only from a config you have built. Then actually check the thing you changed works (launch the
+  app, inspect the generated file, `systemctl --user status ...`).
+- Never deploy to other hosts. Never run `task bootstrap:*`, `disko`, or `task diff:delete:*`;
+  they wipe disks or destroy snapshots.
+- If activation fails, the system stays on the old generation; read the error, fix, rebuild.
+
+## Git
+
+- Work directly on `main`. Flow: **build → switch → commit → push**. Never push something that
+  hasn't built and switched successfully.
+- Commit subjects are past-tense sentences describing the change
+  (`Pinned Discord to 1.0.168 until ...`, `Lock on YubiKey removal ...`), with a short body
+  explaining _why_ when it isn't obvious.
+- Keep commits focused. If the tree has unrelated uncommitted changes from Kyle, ask before
+  including them.
+
+## Upstream breakage
+
+When a package breaks after `nix flake update`:
+
+1. Reproduce and get the real error (many GUI apps only log with a TTY, e.g. `script -qc <app>`).
+2. Search nixpkgs: `gh search issues --repo NixOS/nixpkgs "<error>"` and `gh search prs`.
+3. If a fix is merged, check whether the channel has it yet. The flake tracks `nixos-unstable`,
+   which only advances when Hydra's gating jobs pass and can lag `master` by days:
+   `gh api repos/NixOS/nixpkgs/compare/<fix-commit>...nixos-unstable --jq .status`
+   (`ahead`/`identical` = has the fix, `behind`/`diverged` = not yet).
+4. Prefer the narrowest workaround (package `override`, `pkgs.stable.<pkg>`) over pinning all of
+   nixpkgs, and **record it in [WORKAROUNDS.md](./WORKAROUNDS.md) in the same commit** with a
+   removal condition.
+
+On every flake update, check WORKAROUNDS.md and remove entries whose condition is met.

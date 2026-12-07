@@ -1,0 +1,8 @@
+# Workarounds
+
+Temporary pins, overrides and patches. Each has a removal condition; check them on every flake
+update and delete the row (and the workaround) once the condition is met.
+
+| What & where                                                                                                                                        | Why                                                                                                                                 | Remove when                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discord pinned to 1.0.168 via `pkgs.discord.override { source = ...; }`: `apps/messaging/discord.nix`, `apps/messaging/discord-source-1.0.168.json` | 1.0.171 crashes with `Cannot find module 'discord_desktop_core'` ([nixpkgs#597546](https://github.com/NixOS/nixpkgs/issues/597546)) | `nixos-unstable` contains [nixpkgs#596428](https://github.com/NixOS/nixpkgs/pull/596428) (merge commit `7bdf9f80`). Keep the `settings.SKIP_MODULE_UPDATE` line; it is not part of the pin. |
