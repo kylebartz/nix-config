@@ -11,8 +11,11 @@
       enable = true;
     };
 
-    # Alternative to copyq, simple script using fzf
     home.packages = [
+      # wl-copy/wl-paste for scripts and CLIs (chist below, gh's one-time code copy, ...)
+      pkgs.wl-clipboard
+
+      # Alternative to copyq, simple script using fzf
       (pkgs.writeShellScriptBin "chist" ''
         cliphist list | fzf --reverse | cliphist decode | wl-copy
       '')
