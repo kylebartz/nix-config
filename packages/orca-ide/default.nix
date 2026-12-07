@@ -1,6 +1,8 @@
 {
   appimageTools,
   fetchurl,
+  openssh,
+  writeShellScriptBin,
 }: let
   pname = "orca-ide";
   version = "1.4.293";
@@ -14,6 +16,22 @@
 in
   appimageTools.wrapType2 {
     inherit pname version src;
+
+    # bwrap maps only the invoking user, so the root-owned /nix/store target of HM's
+    # ~/.ssh/config shows up as `nobody` and OpenSSH rejects it ("Bad owner or permissions").
+    # Orca resolves hosts/IdentityAgent via `ssh -G`, so it silently lost the 1Password agent
+    # and fell back to password auth. Config passed with -F skips that ownership check.
+    extraPkgs = _: [
+      (writeShellScriptBin "ssh" ''
+        for arg in "$@"; do
+          case "$arg" in -F*) exec ${openssh}/bin/ssh "$@" ;; esac
+        done
+        if [ -e "$HOME/.ssh/config" ]; then
+          exec ${openssh}/bin/ssh -F "$HOME/.ssh/config" "$@"
+        fi
+        exec ${openssh}/bin/ssh "$@"
+      '')
+    ];
 
     extraInstallCommands = ''
       install -Dm444 ${contents}/orca-ide.desktop -t $out/share/applications
