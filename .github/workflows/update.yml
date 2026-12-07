@@ -1,0 +1,63 @@
+name: flake update
+on:
+  schedule:
+    - cron: "0 14 * * 6" # Saturdays 14:00 UTC (06:00 Pacific)
+  workflow_dispatch:
+jobs:
+  update:
+    name: Open flake.lock PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.pr.outputs.pull-request-number }}
+      operation: ${{ steps.pr.outputs.pull-request-operation }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: DeterminateSystems/update-flake-lock@v29
+        id: pr
+        with:
+          branch: update-flake-lock
+          commit-msg: Updated flake inputs
+          pr-title: Updated flake inputs
+          pr-body: |
+            Automated weekly `nix flake update`. The `flake check` result is posted as a comment below.
+
+            Before merging:
+            - Check [WORKAROUNDS.md](https://github.com/kylebartz/nix-config/blob/main/WORKAROUNDS.md): drop entries whose removal condition is now met.
+            - After merging, pull and `nh os switch` on caprica, then check the apps you use.
+
+            ```
+            {{ env.GIT_COMMIT_MESSAGE }}
+            ```
+  # PRs opened with GITHUB_TOKEN don't trigger other workflows, so run the check here
+  # against the PR branch and report back on the PR.
+  check:
+    needs: update
+    if: needs.update.outputs.pr != '' && needs.update.outputs.operation != 'closed'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml
+    with:
+      ref: update-flake-lock
+  report:
+    needs: [update, check]
+    if: always() && needs.update.outputs.pr != '' && needs.update.outputs.operation != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment check result on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ needs.update.outputs.pr }}
+          RESULT: ${{ needs.check.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$RESULT" = success ]; then icon="✅"; else icon="❌"; fi
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" \
+            --body "$icon \`nix flake check\`: **$RESULT** ([run]($RUN_URL))"

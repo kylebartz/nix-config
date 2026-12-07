@@ -45,6 +45,8 @@
     pre-commit.settings.hooks.nix-fmt = {
       enable = true;
       entry = lib.getExe self'.formatter;
+      # treefmt locks its cache db; parallel batches time out on it ("failed to open cache")
+      require_serial = true;
     };
   };
 }
