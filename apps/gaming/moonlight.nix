@@ -4,26 +4,27 @@
       moonlight-qt
     ];
 
-    # Create my own custom desktop entry for moonlight that uses PulseAudio instead of system default
-    # this is necessary for discord stream to pick up the audio. Discord only recognizes audio
-    # from PulseAudio sources, not pipewire native even when using pipewire
+    # Both entries use PulseAudio instead of the system default: Discord only recognizes audio
+    # from PulseAudio sources, not native PipeWire ones, even when running on PipeWire.
     xdg.desktopEntries = {
+      # Everyday launcher: native Wayland has the lowest latency (no XWayland copy) and is the
+      # only path that can do HDR. Owns the real app ID so the running window matches it.
       "com.moonlight_stream.Moonlight" = {
         name = "Moonlight";
         comment = "Stream games and other applications from another PC running Sunshine or GeForce Experience";
-        exec = "env SDL_AUDIODRIVER=pulse QT_QPA_PLATFORM=xcb moonlight";
+        exec = "env SDL_AUDIODRIVER=pulse moonlight";
         icon = "moonlight";
         terminal = false;
         type = "Application";
         categories = ["Qt" "Game"];
       };
 
-      # Native Wayland launch for HDR streams. XWayland (above) has no HDR path, but Discord can
-      # only capture the window when Moonlight runs under XWayland, so keep both.
-      "com.moonlight_stream.Moonlight.hdr" = {
-        name = "Moonlight (HDR)";
-        comment = "Moonlight on native Wayland, for HDR streams (not capturable by Discord)";
-        exec = "env SDL_AUDIODRIVER=pulse moonlight";
+      # Discord can only capture the Moonlight window when it runs under XWayland, which costs
+      # a few ms of latency and rules out HDR.
+      "com.moonlight_stream.Moonlight.discord" = {
+        name = "Moonlight (Discord)";
+        comment = "Moonlight under XWayland so Discord can capture the window (no HDR, slightly higher latency)";
+        exec = "env SDL_AUDIODRIVER=pulse QT_QPA_PLATFORM=xcb moonlight";
         icon = "moonlight";
         terminal = false;
         type = "Application";
