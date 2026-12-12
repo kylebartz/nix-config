@@ -66,9 +66,11 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
 
 ## Deploy
 
-- Agents **may** run `nh os switch .` on caprica to apply and verify a change. Build first; switch
-  only from a config you have built. Then actually check the thing you changed works (launch the
-  app, inspect the generated file, `systemctl --user status ...`).
+- Agents **may** run `nh os switch -e run0 .` on caprica to apply and verify a change. Build
+  first; switch only from a config you have built. (`-e run0` because agents usually run under
+  Orca's bwrap sandbox, where no_new_privs breaks sudo; see `apps/base/security.nix`.) Then
+  actually check the thing you changed works (launch the app, inspect the generated file,
+  `systemctl --user status ...`).
 - Never deploy to other hosts. Never run `task bootstrap:*`, `disko`, or `task diff:delete:*`;
   they wipe disks or destroy snapshots.
 - If activation fails, the system stays on the old generation; read the error, fix, rebuild.

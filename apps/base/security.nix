@@ -29,5 +29,16 @@
 
     # more granular permission management
     polkit.enable = true;
+
+    # Passwordless run0 for wheel, matching sudo above. Sandboxed apps (bwrap/FHS wrappers such
+    # as Orca) set no_new_privs, which breaks setuid sudo for everything they spawn; run0 asks
+    # PID 1 over D-Bus instead, so `nh os switch -e run0` still works from inside them.
+    polkit.extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" && subject.isInGroup("wheel")) {
+          return polkit.Result.YES;
+        }
+      });
+    '';
   };
 }
