@@ -33,10 +33,8 @@
       "application/x-gnome-saved-search" = ["nemo.desktop"];
     };
 
-    # Adds additional paths to the sidebar
-    xdg.configFile."gtk-3.0/bookmarks".text = ''
-      file://${config.home.homeDirectory}/.nix-config Nix
-    '';
+    # Sidebar entries (Nemo and GTK file dialogs); other aspects append their own
+    gtk.gtk3.bookmarks = ["file://${config.home.homeDirectory}/.nix-config Nix"];
 
     # Disable Recent files
     gtk.gtk3.extraConfig = {
