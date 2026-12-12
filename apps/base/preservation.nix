@@ -46,10 +46,10 @@
 
         # vscode server
         ".vscode-server"
-
-        # NSS cert/key db shared by Chromium/Electron apps (imported certs, client keys)
-        ".local/share/pki"
       ];
+      # NSS db that Chromium/Electron apps create empty on start; only holds certs imported by
+      # hand. Declare CAs with security.pki.certificates instead.
+      ephemeral = [".local/share/pki/"];
     };
 
     # let the service commit the transient ID to the persistent volume

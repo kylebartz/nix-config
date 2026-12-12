@@ -18,11 +18,11 @@
     # Using the catppuccin vsc extension instead
     stylix.targets.vscode.enable = false;
 
+    # Settings and extensions are declared below; these hold runtime state only: recent folders,
+    # windows to reopen, per-workspace UI state, hot-exit backups, caches. Not worth snapshotting.
     home.preserve = {
-      # UI state, workspace history, agent sessions (Copilot CLI host writes to ~/.copilot). Mostly
-      # caches by size and settings come from Nix, so not worth snapshotting.
-      nobackup.directories = [".config/Code" ".vscode-shared" ".copilot"];
-      # regenerated on launch; extensions are a Home Manager link (mutableExtensionsDir = false)
+      nobackup.directories = [".config/Code" ".vscode-shared"];
+      # regenerated on launch; extensions are a HM link
       ephemeral = [".vscode/argv.json"];
     };
 
@@ -109,6 +109,7 @@
           "security.workspace.trust.enabled" = false;
           "security.workspace.trust.untrustedFiles" = "open";
           "telemetry.telemetryLevel" = "off";
+          "chat.disableAIFeatures" = true; # built-in Copilot chat/agents
           "terminal.integrated.defaultProfile.linux" = "fish";
           "terminal.integrated.tabs.enabled" = true;
           "update.mode" = "none";

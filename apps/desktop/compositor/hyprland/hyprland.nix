@@ -40,7 +40,8 @@
     # replace that file instead of aborting activation over it.
     xdg.configFile."hypr/hyprland.lua".force = true;
 
-    # lastVersion/lastNag: without them Hyprland treats every boot as a fresh update
-    home.preserve.directories = [".local/share/hyprland"];
+    # lastVersion/lastNag only throttle the update-news and donation popups, which settings.nix
+    # turns off (ecosystem.no_update_news / no_donation_nag)
+    home.preserve.ephemeral = [".local/share/hyprland/"];
   };
 }
