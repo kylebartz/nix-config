@@ -33,8 +33,10 @@
       "application/x-gnome-saved-search" = ["nemo.desktop"];
     };
 
-    # Sidebar entries (Nemo and GTK file dialogs); other aspects append their own
-    gtk.gtk3.bookmarks = ["file://${config.home.homeDirectory}/.nix-config Nix"];
+    # Sidebar entries (Nemo and GTK file dialogs); other aspects append their own. Nemo shows the
+    # first `sidebar-bookmark-breakpoint` (below) of them under "My Computer", the rest under
+    # "Bookmarks", so Nix goes first to stay under My Computer.
+    gtk.gtk3.bookmarks = lib.mkBefore ["file://${config.home.homeDirectory}/.nix-config Nix"];
 
     # Disable Recent files
     gtk.gtk3.extraConfig = {
@@ -72,6 +74,12 @@
           "add-desklets.nemo_action"
           "90_new-launcher.nemo_action"
         ];
+      };
+
+      # How many of the gtk bookmarks above sit under "My Computer"; dragging in the sidebar
+      # changes this, so pin it
+      "org/nemo/window-state" = {
+        sidebar-bookmark-breakpoint = 1;
       };
 
       "org/nemo/desktop" = {
