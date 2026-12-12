@@ -32,6 +32,44 @@
       ''
     );
 
+  # Wrap a package's main program so it merges Nix-owned settings into its INI config before
+  # every start. For apps that keep settings and runtime state (pairing keys, host lists, ...)
+  # in one file, which rules out generating the whole file: only the listed keys are owned,
+  # the app keeps writing the rest, and UI edits to owned keys last until the next launch.
+  #
+  #   wrapWithIniSettings {
+  #     package = pkgs.moonlight-qt;
+  #     configFile = "Moonlight Game Streaming Project/Moonlight.conf"; # under $XDG_CONFIG_HOME
+  #     settings.General.bitrate = 150000;
+  #     env.SDL_AUDIODRIVER = "pulse";
+  #   }
+  wrapWithIniSettings = {
+    package,
+    configFile,
+    settings,
+    env ? {},
+  }: let
+    inherit (pkgs) lib;
+    name = package.pname or (lib.getName package);
+    ini = (pkgs.formats.ini {}).generate "${name}-settings.ini" settings;
+    # --inplace: the file may be a bind mount (preservation), which a rename can't replace
+    merge = pkgs.writeShellScript "${name}-merge-settings" ''
+      conf="''${XDG_CONFIG_HOME:-$HOME/.config}/${configFile}"
+      mkdir -p "$(dirname "$conf")"
+      [ -e "$conf" ] || : > "$conf"
+      ${lib.getExe pkgs.crudini} --merge --inplace "$conf" < ${ini}
+    '';
+    setEnv = lib.concatStrings (lib.mapAttrsToList (k: v: " --set ${lib.escapeShellArg k} ${lib.escapeShellArg (toString v)}") env);
+  in
+    pkgs.symlinkJoin {
+      inherit (package) name meta;
+      paths = [package];
+      nativeBuildInputs = [pkgs.makeWrapper];
+      postBuild = ''
+        wrapProgram $out/bin/${package.meta.mainProgram} --run ${merge}${setEnv}
+      '';
+    };
+
   # Helpers for home-manager's Lua Hyprland config (configType = "lua"), where each
   # `settings.<name>` entry renders as an `hl.<name>(...)` call.
   hypr = let
