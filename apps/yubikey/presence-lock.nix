@@ -31,6 +31,9 @@
     loginctl = lib.getExe' pkgs.systemd "loginctl";
     systemctl = lib.getExe' pkgs.systemd "systemctl";
   in {
+    # ykman (run as root by the services below) keeps a command history
+    preserve.system.ephemeral = ["/root/.local/share/ykman/"];
+
     systemd.services = {
       yubikey-presence-lock = {
         description = "Lock sessions when the YubiKey is removed";

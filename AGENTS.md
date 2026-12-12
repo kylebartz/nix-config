@@ -42,7 +42,9 @@ that nothing imports).
   fine until the next reboot. Pick the tier deliberately: the plain lists go to `/persist`
   (snapshotted by sanoid); the `.nobackup` lists (`home.preserve.nobackup.directories`, ...) go
   to `preserve.nobackup.at` (`/nobackup` on caprica, never snapshotted) for big, churny or
-  recreatable data: caches, VM/sandbox disks, `~/Code`.
+  recreatable data: caches, VM/sandbox disks, `~/Code`. State that is deliberately _not_ kept
+  goes in the same place as `ephemeral` (`home.preserve.ephemeral`, `preserve.system.ephemeral`,
+  ...), next to the app's other preserve settings in its aspect.
 - **Flake eval only sees files git knows about.** `git add` (or `git add -N`) new files before
   building, or they silently don't exist.
 - `allow-import-from-derivation = false`; don't introduce IFD.
@@ -75,7 +77,7 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   actually check the thing you changed works (launch the app, inspect the generated file,
   `systemctl --user status ...`), and run `task verify`: failed units, journal errors and
   coredumps since the switch, and preservation drift. Don't leave new findings behind: preserve
-  the path, or mark it disposable with `verify.ephemeral` (see `apps/base/verify.nix`).
+  the path, or mark it disposable with an `ephemeral` entry in the app's aspect.
 - Adding a preserve entry for a directory an app is already using mounts an empty copy over it
   (`task verify` reports the old files as hidden). Stop the app and copy the data into the
   preserve root before switching.

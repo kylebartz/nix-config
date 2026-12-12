@@ -28,5 +28,7 @@
     };
 
     home.preserve.directories = [".config/DankMaterialShell"];
+    # cava (enableAudioWavelength) writes its default shaders and themes on start
+    home.preserve.ephemeral = [".config/cava/"];
   };
 }

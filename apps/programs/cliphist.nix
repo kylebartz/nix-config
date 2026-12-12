@@ -10,6 +10,9 @@
     services.copyq = {
       enable = true;
     };
+    # Same as cliphist: history (and copied secrets) deliberately don't survive a reboot.
+    # copyq.conf itself is a Home Manager link.
+    home.preserve.ephemeral = [".config/copyq/" ".local/share/copyq/"];
 
     home.packages = [
       # wl-copy/wl-paste for scripts and CLIs (chist below, gh's one-time code copy, ...)

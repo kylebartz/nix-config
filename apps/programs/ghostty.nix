@@ -39,6 +39,9 @@
 
     stylix.targets.ghostty.enable = true;
 
+    # hosts that already received ghostty's terminfo via ssh integration; re-sent when missing
+    home.preserve.ephemeral = [".local/state/ghostty/"];
+
     xdg.mimeApps = {
       associations.added = {
         "x-scheme-handler/terminal" = "com.mitchellh.ghostty.desktop";

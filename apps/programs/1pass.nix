@@ -11,6 +11,28 @@
         mode = "0700";
       }
     ];
+
+    # 1Password rewrites its browser-integration manifest into every known browser on launch
+    preserve.users.ephemeral =
+      map (dir: "${dir}/com.1password.1password.json")
+      ([".mozilla/native-messaging-hosts"]
+        ++ map (b: ".config/${b}/NativeMessagingHosts") [
+          "BraveSoftware/Brave-Browser"
+          "BraveSoftware/Brave-Browser-Beta"
+          "BraveSoftware/Brave-Browser-Development"
+          "BraveSoftware/Brave-Browser-Nightly"
+          "BraveSoftware/Brave-Origin"
+          "BraveSoftware/Brave-Origin-Beta"
+          "BraveSoftware/Brave-Origin-Development"
+          "BraveSoftware/Brave-Origin-Nightly"
+          "chromium"
+          "google-chrome"
+          "google-chrome-beta"
+          "google-chrome-unstable"
+          "microsoft-edge-dev"
+          "vivaldi"
+          "vivaldi-snapshot"
+        ]);
   };
 
   flake.modules.homeManager.programs = {pkgs, ...}: {

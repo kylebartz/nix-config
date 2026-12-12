@@ -18,6 +18,8 @@
         "/etc/NetworkManager/system-connections"
         # "/var/lib/NetworkManager"
       ];
+      # Leases, timestamps and secret_key (so stable-privacy IPv6 addresses change every boot)
+      ephemeral = ["/var/lib/NetworkManager/"];
       files = [
         # auto-generated machine ID
         {
@@ -44,6 +46,9 @@
 
         # vscode server
         ".vscode-server"
+
+        # NSS cert/key db shared by Chromium/Electron apps (imported certs, client keys)
+        ".local/share/pki"
       ];
     };
 

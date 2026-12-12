@@ -16,6 +16,11 @@
     # Disable pulseaudio
     services.pulseaudio.enable = false;
 
+    # wireplumber remembers the chosen default devices and per-app volumes here
+    preserve.users.directories = [".local/state/wireplumber"];
+    # pulse-compat auth cookie, regenerated on start
+    preserve.users.ephemeral = [".config/pulse/cookie"];
+
     services.pipewire.wireplumber.extraConfig = {
       # disable HD audio & HDMI devices
       "51-disable-hdmi-devices" = {

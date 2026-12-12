@@ -11,11 +11,14 @@
   }: let
     cfg = config.verify;
 
-    homes = map (u: u.home) (lib.filter (u: u.isNormalUser) (lib.attrValues config.users.users));
-    expandHome = p:
-      if lib.hasPrefix "~/" p
-      then map (h: h + lib.removePrefix "~" p) homes
-      else [p];
+    # Paths that are fine to lose: `preserve.system.ephemeral` as is, `preserve.users.ephemeral` for
+    # every user and each user's own `home.preserve.ephemeral`, both relative to the home directory.
+    ephemeral =
+      config.preserve.system.ephemeral
+      ++ lib.concatLists (lib.mapAttrsToList (name: user:
+        map (p: "${user.home}/${p}") (config.preserve.users.ephemeral
+          ++ ((config.home-manager.users or {}).${name}.home.preserve.ephemeral or [])))
+      (lib.filterAttrs (_: u: u.isNormalUser) config.users.users));
 
     # Preserved paths per preserve root, minus the `_intermediate` parents preservation adds itself.
     preserved = lib.mapAttrs (_root: v: let
@@ -28,13 +31,13 @@
 
     data = pkgs.writeText "verify-system.json" (builtins.toJSON {
       inherit preserved;
+      inherit ephemeral;
       inherit (cfg) rollbackSnapshot journalIgnore claimed;
-      ephemeral = lib.concatMap expandHome cfg.ephemeral;
     });
 
     rootPart = pkgs.writeShellApplication {
       name = "verify-system-root";
-      runtimeInputs = with pkgs; [coreutils gawk jq] ++ lib.optional config.boot.zfs.enabled config.boot.zfs.package;
+      runtimeInputs = with pkgs; [coreutils diffutils gawk jq util-linux] ++ lib.optional config.boot.zfs.enabled config.boot.zfs.package;
       text = builtins.readFile ./_verify/root.sh;
       runtimeEnv.VERIFY_DATA = data;
     };
@@ -56,14 +59,6 @@
         description = "Snapshot the root dataset is rolled back to on boot; enables the unpreserved-writes check.";
       };
 
-      ephemeral = lib.mkOption {
-        type = lib.types.listOf lib.types.str;
-        description = ''
-          Paths that are fine to lose on rollback. A trailing `/` matches everything below it,
-          otherwise the path must match exactly; `~/` expands to every normal user's home.
-        '';
-      };
-
       claimed = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         description = "Paths inside a preserve root that are used directly rather than through preservation.";
@@ -76,9 +71,13 @@
     };
 
     config = {
-      verify.ephemeral = [
-        "~/.cache/"
-        "~/.local/share/systemd/timers/"
+      # Generic noise on every host; app-specific entries belong next to the app's other
+      # preserve settings in its aspect.
+      preserve.users.ephemeral = [
+        ".cache/"
+        ".local/share/systemd/timers/"
+      ];
+      preserve.system.ephemeral = [
         "/root/.cache/"
         "/root/.local/state/nix/"
         "/tmp/"

@@ -1,6 +1,21 @@
 # Privileged half of verify-system (run through run0). Prints findings and ends with a
 # `__counts <warnings> <errors>` line that the user half parses.
 # VERIFY_DATA: JSON with preserved paths, ephemeral paths and the rollback snapshot.
+
+# Re-invoked in a private mount namespace: a non-recursive bind of / shows what the preservation
+# mounts cover. Prints the preserved dir of each hidden file that differs from (or is missing in)
+# the copy the mount now shows, so data already copied into the preserve root isn't reported.
+if [ "${1-}" = --compare-hidden ]; then
+	under=$(mktemp -d)
+	mount --bind -o ro / "$under"
+	while IFS=$'\t' read -r dir path; do
+		cmp -s "$under$path" "$path" || printf '%s\n' "$dir"
+	done <"$2"
+	umount "$under"
+	rmdir "$under"
+	exit 0
+fi
+
 warnings=0
 errors=0
 tmp=$(mktemp -d)
@@ -16,7 +31,7 @@ if [ -n "$snapshot" ]; then
 	# Regular files created or modified since boot. zfs diff escapes spaces etc. as \0ooo.
 	zfs diff -FH "$snapshot" | awk -F'\t' '$2 == "F" && $3 ~ /^\// { print $3 }' |
 		gawk -v dirsf="$tmp/dirs" -v filesf="$tmp/files" -v ephf="$tmp/ephemeral" \
-			-v shadowf="$tmp/shadowed" -v driftf="$tmp/drift" '
+			-v hiddenf="$tmp/hidden" -v driftf="$tmp/drift" '
       function decode(s,   out, m) {
         out = ""
         while (match(s, /\\0[0-7][0-7][0-7]/)) {
@@ -45,15 +60,20 @@ if [ -n "$snapshot" ]; then
       {
         p = decode($0)
         if (p in files) next # mountpoint of a preserved file
-        for (d in dirs) if (index(p, d "/") == 1) { shadowed[d]++; next }
+        for (d in dirs) if (index(p, d "/") == 1) { print d "\t" p > hiddenf; next }
         if (p in eph) next
         for (e in eph) if (e ~ /\/$/ && index(p, e) == 1) next
         drift[group(p)]++
       }
       END {
-        for (d in shadowed) printf "%6d  %s\n", shadowed[d], d > shadowf
         for (g in drift) printf "%6d  %s\n", drift[g], g > driftf
       }'
+
+	if [ -s "$tmp/hidden" ]; then
+		unshare --mount --propagation private "$0" --compare-hidden "$tmp/hidden" |
+			sort | uniq -c | sed -E 's/^ *([0-9]+) /\1\t/' |
+			awk -F'\t' '{printf "%6d  %s\n", $1, $2}' >"$tmp/shadowed"
+	fi
 
 	if [ -s "$tmp/shadowed" ]; then
 		warnings=$((warnings + 1))

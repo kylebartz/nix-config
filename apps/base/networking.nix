@@ -1,6 +1,8 @@
 {
   flake.modules.nixos.base = {
     networking.networkmanager.enable = true;
+    # dhcpcd's DUID and leases
+    preserve.system.ephemeral = ["/var/lib/dhcpcd/"];
     services.resolved = {
       enable = true;
 

@@ -6,5 +6,7 @@
 
     # .config/orca: settings, profiles, terminal history; .orca: agent hooks
     home.preserve.directories = [".config/orca" ".orca"];
+    # Orca installs its CLI skill for agents on every launch
+    home.preserve.ephemeral = [".agents/skills/orca-cli/"];
   };
 }

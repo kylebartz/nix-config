@@ -43,6 +43,12 @@
       gtk-recent-files-limit = 0;
     };
 
+    home.preserve.ephemeral = [
+      ".local/share/recently-used.xbel" # still written despite the settings above
+      ".local/share/gvfs-metadata/" # per-file view settings and emblems
+      ".config/dconf/user" # GTK/GNOME settings: declare them in dconf.settings instead
+    ];
+
     xdg.dataFile."nemo/actions/vscode.nemo_action".text = ''
       [Nemo Action]
       Active=true

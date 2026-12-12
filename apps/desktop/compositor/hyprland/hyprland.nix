@@ -39,5 +39,8 @@
     # Hyprland writes a default hyprland.lua whenever it starts without one; let home-manager
     # replace that file instead of aborting activation over it.
     xdg.configFile."hypr/hyprland.lua".force = true;
+
+    # lastVersion/lastNag: without them Hyprland treats every boot as a fresh update
+    home.preserve.directories = [".local/share/hyprland"];
   };
 }

@@ -17,6 +17,13 @@ in {
     in {
       # simplifying to just persiting the whole profile for now
       directories = ["${prefix}"];
+      # Outside the profile: crash reporter state, MPRIS cover art, and the profile-selector db
+      # (profiles themselves are declared in Nix)
+      ephemeral = [
+        ".mozilla/firefox/Crash Reports/"
+        ".mozilla/firefox/firefox-mpris/"
+        ".mozilla/firefox/Profile Groups/"
+      ];
       # directories = [
       #   # this will persist the IndexDB data for extensions + all sites visited
       #   # Alternative is is manually calculating the extension uuids and leveraging that.

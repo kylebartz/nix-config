@@ -51,6 +51,8 @@
       clean.enable = true;
       clean.extraArgs = "--keep-since 8d --keep 3";
     };
+    # nh's build monitor (rom) keeps per-run build reports here
+    preserve.users.ephemeral = [".local/state/rom/"];
 
     # Helpful CLI tools for managing Nix
     environment.systemPackages = with pkgs; [

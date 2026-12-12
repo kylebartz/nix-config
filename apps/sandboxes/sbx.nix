@@ -17,8 +17,11 @@
 
     # Daemon-written settings overrides and Docker login state; small, so backed up. sbx rewrites
     # settings.json itself, so pin settings with DOCKER_SANDBOXES_* env vars, not a managed file.
-    home.preserve.directories = [".config/sandboxes"];
+    # com.docker.sandboxes holds the posixage (age-encrypted file) credential store.
+    home.preserve.directories = [".config/sandboxes" ".config/com.docker.sandboxes"];
     # VM disks, images, sandboxd state: big, churny, recreatable
     home.preserve.nobackup.directories = [".local/state/sandboxes"];
+    # usage analytics queue
+    home.preserve.ephemeral = [".local/share/sandboxes/sandboxes/analyticskit/"];
   };
 }

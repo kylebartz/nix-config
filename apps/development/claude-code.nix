@@ -9,5 +9,7 @@
     };
 
     home.preserve.directories = [".config/claude"];
+    # rewritten on every launch
+    home.preserve.ephemeral = [".local/share/applications/claude-code-url-handler.desktop"];
   };
 }

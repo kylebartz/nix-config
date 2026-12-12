@@ -18,6 +18,14 @@
     # Using the catppuccin vsc extension instead
     stylix.targets.vscode.enable = false;
 
+    home.preserve = {
+      # UI state, workspace history, agent sessions (Copilot CLI host writes to ~/.copilot). Mostly
+      # caches by size and settings come from Nix, so not worth snapshotting.
+      nobackup.directories = [".config/Code" ".vscode-shared" ".copilot"];
+      # regenerated on launch; extensions are a Home Manager link (mutableExtensionsDir = false)
+      ephemeral = [".vscode/argv.json"];
+    };
+
     programs.vscode = {
       enable = true;
       mutableExtensionsDir = false;

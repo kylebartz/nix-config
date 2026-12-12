@@ -11,5 +11,6 @@
     # over hosts.yml, which fails (EBUSY) when hosts.yml is a single-file bind mount.
     # config.yml stays a Home Manager symlink inside the preserved directory.
     home.preserve.directories = [".config/gh"];
+    home.preserve.ephemeral = [".local/state/gh/"]; # update-check lock
   };
 }
