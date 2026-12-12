@@ -119,7 +119,7 @@
         {
           match.class = "nemo";
           float = true;
-          size = "(monitor_w*0.45) (monitor_h*0.6)";
+          size = "(monitor_w*0.4) (monitor_h*0.4)";
           center = true;
         }
         # Later rules win: keep Properties dialogs small
