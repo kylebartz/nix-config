@@ -100,7 +100,11 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
 - Boots are assessed too (`apps/base/boot-assessment.nix`): a new generation gets 3 boot tries
   and is only marked good once `dradis-boot-health` passes; a watchdog reboots unhealthy counted
   boots, and after 3 failures systemd-boot falls back to the previous generation. A reboot is a
-  clean slate whoever triggers it; ask Kyle before rebooting.
+  clean slate whoever triggers it: your session ends and nothing resumes. Reboot only with
+  `dradis reboot`, which runs safety checks (no switch running, `dradis.rebootChecks` such as
+  the disk-unlock YubiKey being present) and needs `--yes`; pass `--yes` only after Kyle has
+  confirmed. After boot the headless Orca server (`orca-serve` user unit, started by linger, no
+  login needed) is what Kyle reconnects to.
 - If activation fails or rolls back, the boot default is unchanged; read the output
   (`journalctl -u dradis-switch`), fix, rebuild.
 

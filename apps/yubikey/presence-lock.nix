@@ -21,7 +21,7 @@
     allowedKeyPresent = pkgs.writeShellScript "yubikey-allowed-present" ''
       present=$(${lib.getExe pkgs.yubikey-manager} list --serials 2>/dev/null)
       for serial in ${lib.escapeShellArgs allowedSerials}; do
-        if grep -qx "$serial" <<<"$present"; then
+        if ${lib.getExe pkgs.gnugrep} -qx "$serial" <<<"$present"; then
           exit 0
         fi
       done
@@ -33,6 +33,13 @@
   in {
     # ykman (run as root by the services below) keeps a command history
     preserve.system.ephemeral = ["/root/.local/share/ykman/"];
+
+    # The key also unlocks the disk at boot (FIDO2 on the LUKS credstore); without it a reboot
+    # waits at the passphrase prompt.
+    dradis.rebootChecks.yubikey = {
+      description = "an allowed YubiKey is plugged in (it unlocks the disk at boot)";
+      check = allowedKeyPresent;
+    };
 
     systemd.services = {
       yubikey-presence-lock = {

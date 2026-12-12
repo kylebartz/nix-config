@@ -47,12 +47,80 @@ in {
         default = health;
         description = "`dradis-health`: snapshot / check <snapshot> / now.";
       };
+      rebootChecks = lib.mkOption {
+        description = ''
+          Must all pass before `dradis reboot` reboots: things that would leave the machine stuck
+          at boot (e.g. the key that unlocks the disk is missing). Each runs as root.
+        '';
+        default = {};
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            description = lib.mkOption {type = lib.types.str;};
+            check = lib.mkOption {
+              type = lib.types.path;
+              description = "Executable; exit 0 = ok.";
+            };
+          };
+        });
+      };
     };
 
-    config = {
+    config = let
+      reboot = {
+        description = "Reboot into the boot default after safety checks (agents: only once Kyle has confirmed)";
+        usage = "[--yes]";
+        runtimeInputs = [pkgs.coreutils config.systemd.package];
+        script = ''
+          yes=false
+          for arg in "$@"; do
+            case $arg in
+            --yes) yes=true ;;
+            *) echo "unknown argument: $arg" >&2; exit 2 ;;
+            esac
+          done
+          ok=true
+          if systemctl -q is-active dradis-switch.service; then
+            echo "✗ a dradis switch is still running"
+            ok=false
+          fi
+          ${lib.concatStrings (lib.mapAttrsToList (_: c: ''
+              # as root via polkit (works under no_new_privs)
+              if systemd-run --wait --quiet --collect --pipe ${c.check} >/dev/null 2>&1; then
+                echo ${lib.escapeShellArg "✓ ${c.description}"}
+              else
+                echo ${lib.escapeShellArg "✗ ${c.description}"}
+                ok=false
+              fi
+            '')
+            config.dradis.rebootChecks)}
+          running=$(readlink -f /run/current-system)
+          default=$(readlink -f /nix/var/nix/profiles/system)
+          if [ "$running" = "$default" ]; then
+            echo "  boots: the running generation ($default)"
+          else
+            echo "  boots: a NEW generation ($default); it gets 3 tries to come up healthy, else"
+            echo "         the previous one boots (see apps/base/boot-assessment.nix)"
+          fi
+          echo "  afterwards: nothing from this boot keeps running; user services (e.g. the Orca"
+          echo "  server) start again by themselves"
+          if ! $ok; then
+            echo "dradis: not rebooting"
+            exit 1
+          fi
+          if ! $yes; then
+            echo "dradis: checks passed; re-run with --yes to reboot"
+            exit 1
+          fi
+          echo "dradis: rebooting"
+          # via the unit manager (polkit lets wheel), since logind's reboot needs a session
+          systemctl start --job-mode=replace-irreversibly reboot.target
+        '';
+      };
+    in {
       dradis.commands =
         repoCommands pkgs
         // {
+          inherit reboot;
           switch = {
             description = "Build, activate with automatic rollback if the machine becomes unreachable, then verify";
             usage = "[--boot|--test] [nh build args]";

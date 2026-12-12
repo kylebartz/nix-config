@@ -5,6 +5,9 @@
         uid = 1000;
         isNormalUser = true;
         extraGroups = ["wheel"];
+        # Start the user manager at boot, not at login: user services (the headless Orca server)
+        # run without a desktop session and survive logging out.
+        linger = true;
         openssh.authorizedKeys.keys = [
           # TODO: get rid of these two
           "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCUqWREltR1JJTkV2qqE31zkJx+cWd+WVVVcSyAHaQn9bYp/EP9yLOpGdDjL4XbhuFwXeCxL/LoUePc+WWTCzQNFARCuzL8wu+4Ow3yB71LBg4MkgXQAFZs45Iq1OqiZVy3qrsadvb/DCZk7qN/c+2siHvHqVZtb9cLJn34U2wR4j5XO/ygNVb2fgKRwcoQxiX9EZ+fAljXMQGJQ3iehAwhQQKK66O0avJX7D55BcWXhd/jtGqIwvjYBHooQo0XdeSKA3i1Wiwp/JGJZ8VoJDe2Urh/AxBGUmiGOoCiYsJtyx83a0Xyg6XG3elfg4dxeE2dWXd0MMRhoo6nOB+YdI0/NA24GnIvlmeLxaAxrn5abObI3YpAOWP4tZu4n9DPWxSZNEjXNwaH+HwXJtBtuhVISLoksn8kAu+tIgO2CD+5O4rMGJWS9dhBGPTr6fBiaEWV7yP9gYh/wkGXNqfMU27paoFIL6nOXzpmpUbd9cxnsm687e+n5/imaCouPW3ah9U= kyle@DESKTOP-6KIFQ02"
