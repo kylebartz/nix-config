@@ -5,7 +5,7 @@ tasks:
     desc: Runs nix flake check against the repo
     silent: true
     cmds:
-      - nix flake check --option access-tokens "github.com=$(gh auth token)"
+      - nix flake check --option abort-on-warn true --option access-tokens "github.com=$(gh auth token)"
   update:
     silent: true
     cmds:

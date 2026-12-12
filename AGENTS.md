@@ -13,8 +13,9 @@ NixOS + Home Manager flake for Kyle's machines. Read this before changing anythi
 ## Layout (dendritic flake-parts)
 
 `flake.nix` runs `import-tree` over `parts/`, `hosts/` and `apps/`: **every `.nix` file there is a
-flake-parts module, imported automatically**. Paths containing `/_` are skipped (e.g.
-`apps/browser/_settings.nix` are plain helpers imported by `firefox.nix`).
+flake-parts module, imported automatically**. Paths containing `/_` are skipped: use
+them for plain helper files that another module imports by path (the `lint` check fails on any
+that nothing imports).
 
 - `apps/<feature>/*.nix` define aspects: `flake.modules.nixos.<name>` and
   `flake.modules.homeManager.<name>`. Files assigning the same name merge, so one file can hold
@@ -29,7 +30,7 @@ flake-parts module, imported automatically**. Paths containing `/_` are skipped 
 - `modules/` holds traditional option modules (currently `preserve`), injected by
   `parts/modules.nix`.
 - `libs/` is merged into `pkgs.lib` (e.g. `pkgs.lib.hypr.*` helpers); `packages/` is exposed as
-  `pkgs.local.*`; `pkgs.stable` is nixos-25.11; `pkgs.nur` is NUR. Unfree is allowed.
+  `pkgs.local.*`; `pkgs.stable` is nixos-26.11; `pkgs.nur` is NUR. Unfree is allowed.
 - Hyprland is configured in **Lua** (Hyprland 0.57, HM `configType = "lua"`): `settings.<name>`
   renders as `hl.<name>(...)`. Use `pkgs.lib.hypr` helpers and `lib.generators.mkLuaInline`.
 
@@ -57,7 +58,7 @@ nix fmt                                   # treefmt: alejandra, deadnix, statix,
 nix build --no-link .#nixosConfigurations.caprica.config.system.build.toplevel
 nix eval  .#nixosConfigurations.caprica.config.<path>
 nix eval  .#nixosConfigurations.caprica.config.home-manager.users.kyle.<path>
-task nix:check                            # nix flake check, all hosts
+task nix:check                            # builds all hosts + lint; warnings are errors (same as CI)
 ```
 
 When touching `base` or anything `mars` imports, also build `mars` (eval is enough if it's slow).
