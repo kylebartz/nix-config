@@ -39,7 +39,10 @@ that nothing imports).
 - **Root and home are ephemeral** (ZFS rollback + preservation). Anything that must survive a
   reboot needs persisting: HM side `home.preserve.directories = [...]`, NixOS side
   `preserve.system` / `preserve.users` (see `apps/base/preservation.nix`). Forgetting this looks
-  fine until the next reboot.
+  fine until the next reboot. Pick the tier deliberately: the plain lists go to `/persist`
+  (snapshotted by sanoid); the `.nobackup` lists (`home.preserve.nobackup.directories`, ...) go
+  to `preserve.nobackup.at` (`/nobackup` on caprica, never snapshotted) for big, churny or
+  recreatable data: caches, VM/sandbox disks, `~/Code`.
 - **Flake eval only sees files git knows about.** `git add` (or `git add -N`) new files before
   building, or they silently don't exist.
 - `allow-import-from-derivation = false`; don't introduce IFD.

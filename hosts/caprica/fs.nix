@@ -72,6 +72,13 @@
         options.mountpoint = "legacy";
         mountpoint = "/var/lib/systemd";
       };
+      # preserve.nobackup: survives reboots, never snapshotted (caches, sandboxes, ~/Code).
+      # Created by hand on the installed system: disko only runs at install time.
+      "crypt/local/nobackup" = {
+        type = "zfs_fs";
+        options.mountpoint = "legacy";
+        mountpoint = "/nobackup";
+      };
 
       # safe is where anything persistent will be stored and then symlink'd
       # should be able to create sub datasets of anything in persist which we dont want
@@ -97,6 +104,7 @@
         "/var/lib/nixos"
         "/var/lib/systemd"
         "/persist"
+        "/nobackup"
       ];
     in
       lib.genAttrs bootDatasets (_fs: {neededForBoot = true;});
