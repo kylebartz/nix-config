@@ -23,28 +23,15 @@
       hdr = false;
     };
 
-    toIni = v:
-      if builtins.isBool v
-      then lib.boolToString v
-      else toString v;
+    settingsIni = (pkgs.formats.ini {}).generate "moonlight-settings.ini" {General = settings;};
 
+    # Merge only the managed keys; --inplace because the file is a bind mount from the
+    # preservation store and can't be replaced by a rename.
     applySettings = pkgs.writeShellScript "moonlight-apply-settings" ''
       dir="$HOME/.config/Moonlight Game Streaming Project"
-      conf="$dir/Moonlight.conf"
       mkdir -p "$dir"
-      [ -e "$conf" ] || printf '[General]\n' > "$conf"
-      tmp=$(mktemp)
-      ${pkgs.gawk}/bin/awk -v settings=${lib.escapeShellArg (lib.concatStringsSep "\n" (lib.mapAttrsToList (k: v: "${k}=${toIni v}") settings))} '
-        BEGIN { n = split(settings, kv, "\n"); for (i = 1; i <= n; i++) { split(kv[i], p, "="); want[p[1]] = p[2] } }
-        function flush() { for (k in want) if (!(k in seen)) print k "=" want[k] }
-        /^\[/ { if (sec == "[General]") flush(); sec = $0; print; next }
-        sec == "[General]" { split($0, p, "="); if (p[1] in want) { print p[1] "=" want[p[1]]; seen[p[1]] = 1; next } }
-        { print }
-        END { if (sec == "[General]") flush() }
-      ' "$conf" > "$tmp"
-      # Write in place: the file is a bind mount from the preservation store and can't be replaced
-      cat "$tmp" > "$conf"
-      rm -f "$tmp"
+      [ -e "$dir/Moonlight.conf" ] || printf '[General]\n' > "$dir/Moonlight.conf"
+      ${lib.getExe pkgs.crudini} --merge --inplace "$dir/Moonlight.conf" < ${settingsIni}
     '';
 
     launch = extraEnv:
