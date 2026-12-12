@@ -17,11 +17,6 @@ jobs:
     name: nix flake check
     runs-on: ubuntu-latest
     steps:
-      # caprica's closure is ~17 GiB; the runner image only has ~14 GiB free on /
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
-          df -h /
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
