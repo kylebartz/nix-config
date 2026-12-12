@@ -5,11 +5,78 @@
 {
   flake.modules.nixos.base = {
     config,
+    options,
     lib,
     pkgs,
     ...
   }: let
     cfg = config.verify;
+
+    normalUsers = lib.filterAttrs (_: u: u.isNormalUser) config.users.users;
+
+    # --- Audit entries: every preserve / ephemeral / claimed path with the file that defines it.
+    # Built from the raw definitions, so mkIf/mkMerge/mkOverride/mkOrder are resolved by hand.
+    resolve = v:
+      if lib.isType "if" v
+      then lib.optionals v.condition (resolve v.content)
+      else if lib.isType "merge" v
+      then lib.concatMap resolve v.contents
+      else if lib.isType "override" v || lib.isType "order" v
+      then resolve v.content
+      else if builtins.isList v
+      then lib.concatMap resolve v
+      else [v];
+    entryPath = e:
+      if builtins.isString e
+      then e
+      else e.directory or e.file;
+    # "/nix/store/…-source/apps/x.nix, via option flake.modules…" -> "apps/x.nix"
+    shortFile = f: let
+      noVia = builtins.head (lib.splitString ", via option" f);
+      m = builtins.match "/nix/store/[^/]+-source/(.*)" noVia;
+    in
+      if m == null
+      then noVia
+      else builtins.head m;
+    # One settings value (preserve.system / preserve.users / home.preserve) defined in one file.
+    # `prefix` maps a written path to absolute ones (one per user for per-user settings).
+    fromSettings = prefix: def:
+      lib.concatMap (settings: let
+        field = name: resolve (settings.${name} or []);
+        nobackup = lib.concatMap (n: resolve (n.directories or []) ++ resolve (n.files or [])) (resolve (settings.nobackup or {}));
+        mk = kind: root: e:
+          map (path: {
+            inherit kind path;
+            file = shortFile def.file;
+            how = e.how or "bindmount";
+            location =
+              if root == null
+              then null
+              else root + path;
+          }) (prefix (entryPath e));
+      in
+        lib.concatMap (mk "backup" config.preserve.at) (field "directories" ++ field "files")
+        ++ lib.concatMap (mk "nobackup" config.preserve.nobackup.at) nobackup
+        ++ lib.concatMap (mk "ephemeral" null) (field "ephemeral"))
+      (resolve def.value);
+    perUser = users: p: lib.mapAttrsToList (_: u: "${u.home}/${p}") users;
+    audit =
+      lib.concatMap (fromSettings lib.singleton) options.preserve.system.definitionsWithLocations
+      ++ lib.concatMap (fromSettings (perUser normalUsers)) options.preserve.users.definitionsWithLocations
+      ++ lib.concatLists (lib.mapAttrsToList (name: meta:
+          lib.concatMap (fromSettings (perUser {${name} = normalUsers.${name};}))
+          meta.configuration.options.home.preserve.definitionsWithLocations)
+        (lib.filterAttrs (name: _: normalUsers ? ${name})
+          (options.home-manager.users.valueMeta.attrs or {})))
+      ++ lib.concatMap (def:
+        map (path: {
+          inherit path;
+          kind = "claimed";
+          file = shortFile def.file;
+          how = "direct";
+          location = path;
+        }) (resolve def.value))
+      options.verify.claimed.definitionsWithLocations;
 
     # Paths that are fine to lose: `preserve.system.ephemeral` as is, `preserve.users.ephemeral` for
     # every user and each user's own `home.preserve.ephemeral`, both relative to the home directory.
@@ -18,7 +85,7 @@
       ++ lib.concatLists (lib.mapAttrsToList (name: user:
         map (p: "${user.home}/${p}") (config.preserve.users.ephemeral
           ++ ((config.home-manager.users or {}).${name}.home.preserve.ephemeral or [])))
-      (lib.filterAttrs (_: u: u.isNormalUser) config.users.users));
+      normalUsers);
 
     # Preserved paths per preserve root, minus the `_intermediate` parents preservation adds itself.
     preserved = lib.mapAttrs (_root: v: let
@@ -30,8 +97,7 @@
     }) (lib.optionalAttrs (config.preservation.enable or false) config.preservation.preserveAt);
 
     data = pkgs.writeText "verify-system.json" (builtins.toJSON {
-      inherit preserved;
-      inherit ephemeral;
+      inherit preserved ephemeral audit;
       inherit (cfg) rollbackSnapshot journalIgnore claimed;
     });
 
@@ -44,7 +110,7 @@
 
     verify-system = pkgs.writeShellApplication {
       name = "verify-system";
-      runtimeInputs = with pkgs; [coreutils gawk jq config.systemd.package];
+      runtimeInputs = with pkgs; [coreutils gawk jq util-linux config.systemd.package];
       text = builtins.readFile ./_verify/user.sh;
       runtimeEnv = {
         VERIFY_DATA = data;
@@ -79,8 +145,6 @@
       ];
       preserve.system.ephemeral = [
         "/root/.cache/"
-        "/root/.local/state/nix/"
-        "/tmp/"
         "/var/tmp/"
         "/var/cache/"
         "/var/.updated"

@@ -1,11 +1,16 @@
 # verify-system: check the running system after a switch. Exit 1 on errors; with --strict, also
 # on warnings. VERIFY_DATA and VERIFY_ROOT_PART are set by apps/base/verify.nix.
+# --audit lists every preserve/ephemeral entry with the file defining it and this boot's evidence.
 strict=false
+audit=false
+json=false
 for arg in "$@"; do
 	case $arg in
 	--strict) strict=true ;;
+	--audit) audit=true ;;
+	--json) json=true ;;
 	-h | --help)
-		echo "usage: verify-system [--strict]"
+		echo "usage: verify-system [--strict] | verify-system --audit [--json]"
 		exit 0
 		;;
 	*)
@@ -14,6 +19,48 @@ for arg in "$@"; do
 		;;
 	esac
 done
+
+as_root() {
+	if [ "$(id -u)" -eq 0 ]; then "$@"; else run0 --no-ask-password "$@"; fi
+}
+
+if $audit; then
+	raw=$(as_root "$VERIFY_ROOT_PART" --audit)
+	result=$(jq '
+    . as $all
+    | [.[] | select(.kind == "backup" or .kind == "nobackup") | .path] as $kept
+    | map(. as $e | .flags = (
+        (if .kind == "ephemeral" then
+           [$kept[] | select(. as $d | ($e.path | rtrimstr("/")) == $d or ($e.path | startswith($d + "/")))
+            | "inside preserved \(.), so never lost"]
+           + (if .writes == 0 then ["no writes this boot: wrong path, or the app has not run"] else [] end)
+         else [] end)
+        + (if .kind == "backup" or .kind == "nobackup" then
+             (if .exists | not then ["missing at \(.location)"] else [] end)
+             + (if (.mounted | not) and .how == "bindmount" then ["not mounted"] else [] end)
+             + [$kept[] | select(. as $d | $e.path | startswith($d + "/")) | "nested in \(.)"]
+           else [] end)
+        + (if .kind == "claimed" and (.exists | not) then ["missing"] else [] end)
+        + [$all[] | select(.path == $e.path and .file != $e.file) | "also \(.kind) in \(.file)"]))
+    ' <<<"$raw")
+	if $json; then
+		printf '%s\n' "$result"
+		exit 0
+	fi
+	{
+		printf 'KIND\tPATH\tDEFINED IN\tTHIS BOOT\tFLAGS\n'
+		jq -r --arg home "$HOME" '
+      sort_by(.kind, .path)[]
+      | [.kind, (.path | if startswith($home + "/") then "~" + ltrimstr($home) else . end), .file,
+         (if .kind == "ephemeral" then "\(.writes) file\(if .writes == 1 then "" else "s" end) written"
+          else "\(.size // "-")\(if .mounted then ", mounted" else "" end)" end),
+         (if (.flags | length) > 0 then "! " + (.flags | join("; ")) else "" end)]
+      | @tsv' <<<"$result"
+	} | column -t -s $'\t'
+	echo
+	jq -r '"\(length) entries, \(map(select(.flags | length > 0)) | length) flagged"' <<<"$result"
+	exit 0
+fi
 
 warnings=0
 errors=0

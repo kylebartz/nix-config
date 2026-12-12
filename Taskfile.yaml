@@ -17,3 +17,7 @@ tasks:
     desc: Check the running system after a switch (failed units, journal, preservation drift) [--strict]
     silent: true
     cmd: verify-system {{.CLI_ARGS}}
+  audit:
+    desc: List every preserve/ephemeral entry with its defining file and this boot's evidence [--json]
+    silent: true
+    cmd: verify-system --audit {{.CLI_ARGS}}

@@ -1,6 +1,7 @@
 # Privileged half of verify-system (run through run0). Prints findings and ends with a
-# `__counts <warnings> <errors>` line that the user half parses.
-# VERIFY_DATA: JSON with preserved paths, ephemeral paths and the rollback snapshot.
+# `__counts <warnings> <errors>` line that the user half parses. With --audit, prints the audit
+# entries as JSON with on-disk evidence added instead.
+# VERIFY_DATA: JSON with preserved paths, ephemeral paths, audit entries and the rollback snapshot.
 
 # Re-invoked in a private mount namespace: a non-recursive bind of / shows what the preservation
 # mounts cover. Prints the preserved dir of each hidden file that differs from (or is missing in)
@@ -16,58 +17,87 @@ if [ "${1-}" = --compare-hidden ]; then
 	exit 0
 fi
 
-warnings=0
-errors=0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# Regular files created or modified on the root dataset since boot, one path per line.
+# zfs diff escapes spaces etc. as \0ooo.
+snapshot=$(jq -r '.rollbackSnapshot // empty' "$VERIFY_DATA")
+: >"$tmp/writes"
+if [ -n "$snapshot" ]; then
+	zfs diff -FH "$snapshot" | gawk -F'\t' '
+    function decode(s,   out) {
+      out = ""
+      while (match(s, /\\0[0-7][0-7][0-7]/)) {
+        out = out substr(s, 1, RSTART - 1) sprintf("%c", strtonum(substr(s, RSTART + 1, 4)))
+        s = substr(s, RSTART + 5)
+      }
+      return out s
+    }
+    $2 == "F" && $3 ~ /^\// { print decode($3) }' >"$tmp/writes"
+fi
+
+# --- Audit: evidence for every preserve/ephemeral entry --------------------------------------
+if [ "${1-}" = --audit ]; then
+	jq -c '.audit[]' "$VERIFY_DATA" | while IFS= read -r entry; do
+		kind=$(jq -r .kind <<<"$entry")
+		path=$(jq -r .path <<<"$entry")
+		location=$(jq -r '.location // .path' <<<"$entry")
+		writes=$(gawk -v p="$path" '
+      ((substr(p, length(p)) == "/") ? (index($0, p) == 1) : ($0 == p || index($0, p "/") == 1)) { n++ }
+      END { print n + 0 }' "$tmp/writes")
+		exists=false size=null mounted=false
+		if [ -e "$location" ]; then
+			exists=true
+			size=$(du -sh "$location" 2>/dev/null | cut -f1 | jq -R .)
+		fi
+		if [ "$kind" != ephemeral ] && findmnt -rn --mountpoint "$path" >/dev/null 2>&1; then
+			mounted=true
+		fi
+		jq -c --argjson writes "$writes" --argjson exists "$exists" --argjson size "$size" \
+			--argjson mounted "$mounted" '. + {$writes, $exists, $size, $mounted}' <<<"$entry"
+	done | jq -s .
+	exit 0
+fi
+
+warnings=0
+errors=0
 jq -r '.preserved[].directories[]' "$VERIFY_DATA" >"$tmp/dirs"
 jq -r '.preserved[].files[]' "$VERIFY_DATA" >"$tmp/files"
 jq -r '.ephemeral[]' "$VERIFY_DATA" >"$tmp/ephemeral"
 
 # --- Writes on the rolled-back root dataset -------------------------------------------------
-snapshot=$(jq -r '.rollbackSnapshot // empty' "$VERIFY_DATA")
 if [ -n "$snapshot" ]; then
-	# Regular files created or modified since boot. zfs diff escapes spaces etc. as \0ooo.
-	zfs diff -FH "$snapshot" | awk -F'\t' '$2 == "F" && $3 ~ /^\// { print $3 }' |
-		gawk -v dirsf="$tmp/dirs" -v filesf="$tmp/files" -v ephf="$tmp/ephemeral" \
-			-v hiddenf="$tmp/hidden" -v driftf="$tmp/drift" '
-      function decode(s,   out, m) {
-        out = ""
-        while (match(s, /\\0[0-7][0-7][0-7]/)) {
-          out = out substr(s, 1, RSTART - 1) sprintf("%c", strtonum(substr(s, RSTART + 1, 4)))
-          s = substr(s, RSTART + 5)
-        }
-        return out s
-      }
-      # Where a fix would go: an app directory, not the whole of ~/.config or /var/lib.
-      function group(p,   n, a, depth, i, out) {
-        n = split(p, a, "/")
-        if (p ~ /^\/home\/[^\/]+\/\.(local\/(share|state))\//) depth = 6
-        else if (p ~ /^\/home\/[^\/]+\/\.config\//) depth = 5
-        else if (p ~ /^\/(home\/[^\/]+|var\/lib|root\/\.local\/(share|state))\//) depth = (p ~ /^\/root/) ? 5 : 4
-        else depth = 3
-        if (depth > n) depth = n
-        out = ""
-        for (i = 2; i <= depth; i++) out = out "/" a[i]
-        return out
-      }
-      BEGIN {
-        while ((getline l < dirsf) > 0) dirs[l] = 1
-        while ((getline l < filesf) > 0) files[l] = 1
-        while ((getline l < ephf) > 0) eph[l] = 1
-      }
-      {
-        p = decode($0)
-        if (p in files) next # mountpoint of a preserved file
-        for (d in dirs) if (index(p, d "/") == 1) { print d "\t" p > hiddenf; next }
-        if (p in eph) next
-        for (e in eph) if (e ~ /\/$/ && index(p, e) == 1) next
-        drift[group(p)]++
-      }
-      END {
-        for (g in drift) printf "%6d  %s\n", drift[g], g > driftf
-      }'
+	gawk -v dirsf="$tmp/dirs" -v filesf="$tmp/files" -v ephf="$tmp/ephemeral" \
+		-v hiddenf="$tmp/hidden" -v driftf="$tmp/drift" '
+    # Where a fix would go: an app directory, not the whole of ~/.config or /var/lib.
+    function group(p,   n, a, depth, i, out) {
+      n = split(p, a, "/")
+      if (p ~ /^\/home\/[^\/]+\/\.(local\/(share|state))\//) depth = 6
+      else if (p ~ /^\/home\/[^\/]+\/\.config\//) depth = 5
+      else if (p ~ /^\/(home\/[^\/]+|var\/lib|root\/\.local\/(share|state))\//) depth = (p ~ /^\/root/) ? 5 : 4
+      else depth = 3
+      if (depth > n) depth = n
+      out = ""
+      for (i = 2; i <= depth; i++) out = out "/" a[i]
+      return out
+    }
+    BEGIN {
+      while ((getline l < dirsf) > 0) dirs[l] = 1
+      while ((getline l < filesf) > 0) files[l] = 1
+      while ((getline l < ephf) > 0) eph[l] = 1
+    }
+    {
+      p = $0
+      if (p in files) next # mountpoint of a preserved file
+      for (d in dirs) if (index(p, d "/") == 1) { print d "\t" p > hiddenf; next }
+      if (p in eph) next
+      for (e in eph) if (e ~ /\/$/ && index(p, e) == 1) next
+      drift[group(p)]++
+    }
+    END {
+      for (g in drift) printf "%6d  %s\n", drift[g], g > driftf
+    }' "$tmp/writes"
 
 	if [ -s "$tmp/hidden" ]; then
 		unshare --mount --propagation private "$0" --compare-hidden "$tmp/hidden" |
@@ -85,7 +115,7 @@ if [ -n "$snapshot" ]; then
 	fi
 	if [ -s "$tmp/drift" ]; then
 		warnings=$((warnings + 1))
-		echo "! Unpreserved writes (lost on reboot). Preserve them, or add to verify.ephemeral:"
+		echo "! Unpreserved writes (lost on reboot). Preserve them, or add an ephemeral entry:"
 		sort -rn "$tmp/drift" | sed 's/^/    /'
 	fi
 	if [ ! -s "$tmp/shadowed" ] && [ ! -s "$tmp/drift" ]; then

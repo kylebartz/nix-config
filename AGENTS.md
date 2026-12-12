@@ -77,7 +77,9 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   actually check the thing you changed works (launch the app, inspect the generated file,
   `systemctl --user status ...`), and run `task verify`: failed units, journal errors and
   coredumps since the switch, and preservation drift. Don't leave new findings behind: preserve
-  the path, or mark it disposable with an `ephemeral` entry in the app's aspect.
+  the path, or mark it disposable with an `ephemeral` entry in the app's aspect. Only add an
+  entry for a path you saw written; `task audit` lists every entry with its defining file and
+  flags ones that matched nothing this boot.
 - Adding a preserve entry for a directory an app is already using mounts an empty copy over it
   (`task verify` reports the old files as hidden). Stop the app and copy the data into the
   preserve root before switching.
