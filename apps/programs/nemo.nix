@@ -115,12 +115,20 @@
       ];
 
       window_rule = [
+        # Every Nemo window floats, centred at a size that fits a few columns of icons
+        {
+          match.class = "nemo";
+          float = true;
+          size = "(monitor_w*0.45) (monitor_h*0.6)";
+          center = true;
+        }
+        # Later rules win: keep Properties dialogs small
         {
           match = {
             class = "nemo";
             title = "^(.* Properties)";
           };
-          float = true;
+          size = "(monitor_w*0.2) (monitor_h*0.45)";
         }
       ];
     };
