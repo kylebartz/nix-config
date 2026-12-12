@@ -73,7 +73,12 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   first; switch only from a config you have built. (`-e run0` because agents usually run under
   Orca's bwrap sandbox, where no_new_privs breaks sudo; see `apps/base/security.nix`.) Then
   actually check the thing you changed works (launch the app, inspect the generated file,
-  `systemctl --user status ...`).
+  `systemctl --user status ...`), and run `task verify`: failed units, journal errors and
+  coredumps since the switch, and preservation drift. Don't leave new findings behind: preserve
+  the path, or mark it disposable with `verify.ephemeral` (see `apps/base/verify.nix`).
+- Adding a preserve entry for a directory an app is already using mounts an empty copy over it
+  (`task verify` reports the old files as hidden). Stop the app and copy the data into the
+  preserve root before switching.
 - Never deploy to other hosts. Never run `task bootstrap:*`, `disko`, or `task diff:delete:*`;
   they wipe disks or destroy snapshots.
 - If activation fails, the system stays on the old generation; read the error, fix, rebuild.

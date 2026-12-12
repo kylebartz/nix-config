@@ -13,3 +13,7 @@ tasks:
   default:
     silent: true
     cmd: task --list
+  verify:
+    desc: Check the running system after a switch (failed units, journal, preservation drift) [--strict]
+    silent: true
+    cmd: verify-system {{.CLI_ARGS}}
