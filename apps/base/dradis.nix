@@ -66,7 +66,13 @@ in {
     };
 
     perSystem = {pkgs, ...}: {
-      make-shells.default.packages = [(dradisLib.mkPackage pkgs (repoCommands pkgs))];
+      make-shells.default.packages = [
+        (dradisLib.mkPackage {
+          inherit pkgs;
+          commands = repoCommands pkgs;
+          forward = true;
+        })
+      ];
     };
 
     flake.modules.nixos.base = {
@@ -82,7 +88,10 @@ in {
         package = lib.mkOption {
           type = lib.types.package;
           readOnly = true;
-          default = dradisLib.mkPackage pkgs config.dradis.commands;
+          default = dradisLib.mkPackage {
+            inherit pkgs;
+            inherit (config.dradis) commands;
+          };
         };
       };
 
