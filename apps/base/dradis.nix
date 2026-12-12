@@ -96,7 +96,7 @@ in {
                 exit "$status"
               fi
               if [ "$mode" != boot ]; then
-                exec /run/current-system/sw/bin/dradis verify
+                exec /run/current-system/sw/bin/dradis verify --quick
               fi
             '';
           };

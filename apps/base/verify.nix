@@ -176,7 +176,7 @@
       dradis.commands = {
         verify = {
           description = "Check the running system: failed units, new journal errors and coredumps, preservation drift";
-          usage = "[--strict]";
+          usage = "[--strict] [--quick]";
           script = ''exec ${lib.getExe verify-system} "$@"'';
         };
         audit = {

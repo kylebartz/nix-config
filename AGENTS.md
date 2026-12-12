@@ -81,10 +81,11 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   Orca's no_new_privs and survives the caller dying). That unit snapshots health (NIC addresses,
   default route, gateway, DNS, display manager, sshd/tailscale, seat sessions), activates, and
   **rolls back to the previous generation by itself** if health doesn't hold within ~45 s; only a
-  healthy generation becomes the boot default. Then it runs `dradis verify`: failed units,
-  reachability, journal errors and coredumps since the switch, and preservation drift.
-  Then actually check the thing you changed works (launch the app, inspect the generated file,
-  `systemctl --user status ...`). Don't leave new findings behind: preserve the path, or mark it
+  healthy generation becomes the boot default. Then it runs `dradis verify --quick`: failed units,
+  reachability, journal errors and coredumps since the switch. Then actually check the thing you
+  changed works (launch the app, inspect the generated file, `systemctl --user status ...`). If
+  the change can write state (new app, new preserve entry), also run the full `dradis verify`
+  (~10 s: it adds preservation drift). Don't leave new findings behind: preserve the path, or mark it
   disposable with an `ephemeral` entry in the app's aspect. Only add an entry for a path you saw
   written; `dradis audit` lists every entry with its defining file and flags ones that matched
   nothing this boot.
@@ -96,6 +97,10 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   (`dradis verify` reports the old files as hidden). Stop the app and copy the data into the
   preserve root before switching.
 - Never deploy to other hosts. Never run `task bootstrap:*` or `disko`; they wipe disks.
+- Boots are assessed too (`apps/base/boot-assessment.nix`): a new generation gets 3 boot tries
+  and is only marked good once `dradis-boot-health` passes; a watchdog reboots unhealthy counted
+  boots, and after 3 failures systemd-boot falls back to the previous generation. A reboot is a
+  clean slate whoever triggers it; ask Kyle before rebooting.
 - If activation fails or rolls back, the boot default is unchanged; read the output
   (`journalctl -u dradis-switch`), fix, rebuild.
 

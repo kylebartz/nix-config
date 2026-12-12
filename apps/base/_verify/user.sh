@@ -2,15 +2,17 @@
 # on warnings. VERIFY_DATA and VERIFY_ROOT_PART are set by apps/base/verify.nix.
 # --audit lists every preserve/ephemeral entry with the file defining it and this boot's evidence.
 strict=false
+quick=false
 audit=false
 json=false
 for arg in "$@"; do
 	case $arg in
 	--strict) strict=true ;;
+	--quick) quick=true ;;
 	--audit) audit=true ;;
 	--json) json=true ;;
 	-h | --help)
-		echo "usage: verify-system [--strict] | verify-system --audit [--json]"
+		echo "usage: verify-system [--strict] [--quick] | verify-system --audit [--json]"
 		exit 0
 		;;
 	*)
@@ -125,7 +127,11 @@ else
 fi
 
 # --- Preservation (needs root) ----------------------------------------------------------------
-if [ "$(id -u)" -eq 0 ]; then
+# --quick skips this: the zfs diff behind it costs ~10 s of CPU and grows with uptime.
+if $quick; then
+	out="__counts 0 0"
+	echo "- Skipped preservation drift (--quick; run dradis verify for it)"
+elif [ "$(id -u)" -eq 0 ]; then
 	out=$("$VERIFY_ROOT_PART")
 else
 	out=$(run0 --no-ask-password "$VERIFY_ROOT_PART" 2>&1) || true
