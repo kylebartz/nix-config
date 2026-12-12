@@ -19,7 +19,7 @@
     }
     {
       name = "repo";
-      title = "Repository (needs a nix-config checkout)";
+      title = "Repository (the checkout you are in, else ~/.nix-config)";
     }
   ];
 in {
@@ -49,22 +49,25 @@ in {
     };
   };
 
-  # forward: for the dev shell build, which only has repo commands. Anything else goes to the
-  # installed dradis (when there is one), so the dev shell doesn't hide the system commands.
-  mkPackage = {
-    pkgs,
-    commands,
-    forward ? false,
-  }: let
+  mkPackage = pkgs: rawCommands: let
+    # The NixOS option fills these in; the flake package passes the command set as plain data.
+    commands = lib.mapAttrs (_: c:
+      {
+        group = "system";
+        usage = "";
+        runtimeInputs = [];
+      }
+      // c)
+    rawCommands;
     # Shared by every command. The flake is the checkout we are standing in when it is a
-    # nix-config one (worktrees included), otherwise $DRADIS_FLAKE, $NH_FLAKE or ~/.nix-config.
+    # nix-config one (worktrees included), otherwise $NH_FLAKE or ~/.nix-config.
     prelude = ''
       dradis_flake() {
         local top
         if top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f "$top/apps/base/dradis.nix" ]; then
           printf '%s\n' "$top"
         else
-          printf '%s\n' "''${DRADIS_FLAKE:-''${NH_FLAKE:-$HOME/.nix-config}}"
+          printf '%s\n' "''${NH_FLAKE:-$HOME/.nix-config}"
         fi
       }
       # GitHub token for nix (rate limits), passed via the environment rather than argv
@@ -97,16 +100,8 @@ in {
     main = pkgs.writeShellApplication {
       name = "dradis";
       text = ''
-        forward=${lib.boolToString forward}
-        system=/run/current-system/sw/bin/dradis
-        can_forward() { $forward && [ -x "$system" ]; }
         usage() {
           echo "usage: dradis <command> [args...]    dradis help <command>"
-          if can_forward; then
-            # the installed system's own groups; repo commands below come from this checkout
-            echo
-            "$system" help | sed -n '/^System:/,/^Repository/{/^Repository/!p}' | sed '$d'
-          fi
           ${help}
         }
         command_help() {
@@ -116,7 +111,6 @@ in {
           '')
           commands)}
           *)
-            if can_forward; then exec "$system" help "$1"; fi
             echo "dradis: unknown command '$1'" >&2
             exit 2
             ;;
@@ -131,7 +125,6 @@ in {
           '')
           bins)}
         *)
-          if can_forward; then exec "$system" "$@"; fi
           echo "dradis: unknown command '$1'" >&2
           usage >&2
           exit 2

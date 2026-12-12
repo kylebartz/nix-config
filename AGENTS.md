@@ -71,8 +71,10 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
 
 ## Deploy
 
-- `dradis` is this repo's CLI on every host and in the dev shell (`dradis help`; commands are
-  registered by aspects via `dradis.commands`, see `apps/base/dradis.nix`).
+- `dradis` is this repo's CLI, installed on every host (`dradis help`). Commands are registered by
+  aspects via `dradis.commands` (see `apps/base/dradis.nix`). Repo commands
+  (`apps/base/_dradis/repo-commands.nix`) act on the checkout you are in, else `~/.nix-config`;
+  on a machine that isn't one of these hosts, use `nix run .#dradis -- <command>`.
 - Agents **may** run `dradis switch` on caprica to apply and verify a change. Build first; switch
   only from a config you have built. It builds the checkout you are in (worktrees too) and
   activates it from a transient root unit (`dradis-switch`, started via polkit, so it works under
