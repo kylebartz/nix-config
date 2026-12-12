@@ -1,4 +1,4 @@
-# `verify-system` (and `task verify`): checks the *running* system after a switch, catching what a
+# `dradis verify` / `dradis audit`: checks the *running* system after a switch, catching what a
 # successful build cannot: failed units, new journal errors and coredumps, and preservation drift
 # (writes that vanish at the next rollback, data hidden under preservation mounts, and leftovers in
 # the preserve roots that nothing claims any more).
@@ -172,7 +172,19 @@
       # dbus-broker logs these at error level whenever a package is in services.dbus.packages twice
       verify.journalIgnore = ["^Ignoring duplicate name '.*' in service file"];
 
-      environment.systemPackages = [verify-system];
+      dradis.commands = {
+        verify = {
+          description = "Check the running system: failed units, new journal errors and coredumps, preservation drift";
+          usage = "[--strict]";
+          script = ''exec ${lib.getExe verify-system} "$@"'';
+        };
+        audit = {
+          group = "persist";
+          description = "Every preserve/ephemeral entry with its defining file and this boot's evidence";
+          usage = "[--json]";
+          script = ''exec ${lib.getExe verify-system} --audit "$@"'';
+        };
+      };
     };
   };
 }

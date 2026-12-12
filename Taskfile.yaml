@@ -1,23 +1,14 @@
 # yaml-language-server: $schema=https://taskfile.dev/schema.json
+# Only the install-time bootstrap tasks are left here; everything else is `dradis` (dradis help).
+# These move to `dradis bootstrap` next.
 version: "3"
 set:
   - pipefail
 shopt:
   - globstar
 includes:
-  build: .taskfiles/build/Taskfile.yaml
   bootstrap: .taskfiles/bootstrap/Taskfile.yaml
-  diff: .taskfiles/diff/Taskfile.yaml
-  nix: .taskfiles/nix/Taskfile.yaml
 tasks:
   default:
     silent: true
     cmd: task --list
-  verify:
-    desc: Check the running system after a switch (failed units, journal, preservation drift) [--strict]
-    silent: true
-    cmd: verify-system {{.CLI_ARGS}}
-  audit:
-    desc: List every preserve/ephemeral entry with its defining file and this boot's evidence [--json]
-    silent: true
-    cmd: verify-system --audit {{.CLI_ARGS}}

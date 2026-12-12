@@ -8,7 +8,7 @@ NixOS + Home Manager flake for Kyle's machines. Read this before changing anythi
 | --------- | -------------------------------------------------------------------------------------------- |
 | `caprica` | Primary desktop and **the machine you are probably running on**. Hyprland + DMS, 3 monitors. |
 | `mars`    | Real NixOS host that is usually offline. Must still evaluate; never deploy to it.            |
-| `iso`     | Installer image (`task build:iso`).                                                          |
+| `iso`     | Installer image (`dradis iso`).                                                              |
 
 ## Layout (dendritic flake-parts)
 
@@ -63,7 +63,7 @@ nix fmt                                   # treefmt: alejandra, deadnix, statix,
 nix build --no-link .#nixosConfigurations.caprica.config.system.build.toplevel
 nix eval  .#nixosConfigurations.caprica.config.<path>
 nix eval  .#nixosConfigurations.caprica.config.home-manager.users.kyle.<path>
-task nix:check                            # builds all hosts + lint; warnings are errors (same as CI)
+dradis check                              # builds all hosts + lint; warnings are errors (same as CI)
 ```
 
 When touching `base` or anything `mars` imports, also build `mars` (eval is enough if it's slow).
@@ -71,20 +71,22 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
 
 ## Deploy
 
-- Agents **may** run `nh os switch -e run0 .` on caprica to apply and verify a change. Build
-  first; switch only from a config you have built. (`-e run0` because agents usually run under
-  Orca's bwrap sandbox, where no_new_privs breaks sudo; see `apps/base/security.nix`.) Then
-  actually check the thing you changed works (launch the app, inspect the generated file,
-  `systemctl --user status ...`), and run `task verify`: failed units, journal errors and
-  coredumps since the switch, and preservation drift. Don't leave new findings behind: preserve
+- `dradis` is this repo's CLI on every host and in the dev shell (`dradis help`; commands are
+  registered by aspects via `dradis.commands`, see `apps/base/dradis.nix`).
+- Agents **may** run `dradis switch` on caprica to apply and verify a change. Build first; switch
+  only from a config you have built. It builds the checkout you are in (worktrees too), activates
+  it (through run0 when no_new_privs blocks sudo, as under Orca's bwrap; see
+  `apps/base/security.nix`) and then runs `dradis verify`: failed units, journal errors and
+  coredumps since the switch, and preservation drift. Then actually check the thing you changed
+  works (launch the app, inspect the generated file, `systemctl --user status ...`). Don't leave
+  new findings behind: preserve
   the path, or mark it disposable with an `ephemeral` entry in the app's aspect. Only add an
-  entry for a path you saw written; `task audit` lists every entry with its defining file and
+  entry for a path you saw written; `dradis audit` lists every entry with its defining file and
   flags ones that matched nothing this boot.
 - Adding a preserve entry for a directory an app is already using mounts an empty copy over it
-  (`task verify` reports the old files as hidden). Stop the app and copy the data into the
+  (`dradis verify` reports the old files as hidden). Stop the app and copy the data into the
   preserve root before switching.
-- Never deploy to other hosts. Never run `task bootstrap:*`, `disko`, or `task diff:delete:*`;
-  they wipe disks or destroy snapshots.
+- Never deploy to other hosts. Never run `task bootstrap:*` or `disko`; they wipe disks.
 - If activation fails, the system stays on the old generation; read the error, fix, rebuild.
 
 ## Git
