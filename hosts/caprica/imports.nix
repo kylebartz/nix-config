@@ -9,6 +9,7 @@
     gaming
     yubikey
     tailscale
+    sandboxes
   ];
 
   hosts.nixos.caprica.users = {
@@ -22,6 +23,7 @@
       browser
       gaming
       yubikey
+      sandboxes
     ];
   };
 }
