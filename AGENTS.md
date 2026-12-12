@@ -74,20 +74,28 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
 - `dradis` is this repo's CLI on every host and in the dev shell (`dradis help`; commands are
   registered by aspects via `dradis.commands`, see `apps/base/dradis.nix`).
 - Agents **may** run `dradis switch` on caprica to apply and verify a change. Build first; switch
-  only from a config you have built. It builds the checkout you are in (worktrees too), activates
-  it (through run0 when no_new_privs blocks sudo, as under Orca's bwrap; see
-  `apps/base/security.nix`) and then runs `dradis verify`: failed units, journal errors and
-  coredumps since the switch, and preservation drift. Then actually check the thing you changed
-  works (launch the app, inspect the generated file, `systemctl --user status ...`). Don't leave
-  new findings behind: preserve
-  the path, or mark it disposable with an `ephemeral` entry in the app's aspect. Only add an
-  entry for a path you saw written; `dradis audit` lists every entry with its defining file and
-  flags ones that matched nothing this boot.
+  only from a config you have built. It builds the checkout you are in (worktrees too) and
+  activates it from a transient root unit (`dradis-switch`, started via polkit, so it works under
+  Orca's no_new_privs and survives the caller dying). That unit snapshots health (NIC addresses,
+  default route, gateway, DNS, display manager, sshd/tailscale, seat sessions), activates, and
+  **rolls back to the previous generation by itself** if health doesn't hold within ~45 s; only a
+  healthy generation becomes the boot default. Then it runs `dradis verify`: failed units,
+  reachability, journal errors and coredumps since the switch, and preservation drift.
+  Then actually check the thing you changed works (launch the app, inspect the generated file,
+  `systemctl --user status ...`). Don't leave new findings behind: preserve the path, or mark it
+  disposable with an `ephemeral` entry in the app's aspect. Only add an entry for a path you saw
+  written; `dradis audit` lists every entry with its defining file and flags ones that matched
+  nothing this boot.
+- Before switching a change to networking, login, ssh or the display manager, run
+  `switch-to-configuration dry-activate` on the build to see which units it touches, and tell Kyle
+  first. Auto-rollback covers the machine staying reachable, not every way such a change can go
+  wrong.
 - Adding a preserve entry for a directory an app is already using mounts an empty copy over it
   (`dradis verify` reports the old files as hidden). Stop the app and copy the data into the
   preserve root before switching.
 - Never deploy to other hosts. Never run `task bootstrap:*` or `disko`; they wipe disks.
-- If activation fails, the system stays on the old generation; read the error, fix, rebuild.
+- If activation fails or rolls back, the boot default is unchanged; read the output
+  (`journalctl -u dradis-switch`), fix, rebuild.
 
 ## Git
 

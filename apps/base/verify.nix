@@ -115,6 +115,7 @@
       runtimeEnv = {
         VERIFY_DATA = data;
         VERIFY_ROOT_PART = lib.getExe rootPart;
+        VERIFY_HEALTH = lib.getExe config.dradis.health;
       };
     };
   in {

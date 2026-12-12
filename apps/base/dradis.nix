@@ -79,7 +79,20 @@ in {
       config,
       pkgs,
       ...
-    }: {
+    }: let
+      # Is the machine still reachable and usable? Shared by switch, verify and the boot gate.
+      health = pkgs.writeShellApplication {
+        name = "dradis-health";
+        runtimeInputs = with pkgs; [coreutils gnugrep gnused iproute2 iputils jq config.systemd.package];
+        text = builtins.readFile ./_dradis/health.sh;
+      };
+      # Root side of `dradis switch`; runs in a transient unit so it outlives the caller.
+      activate = pkgs.writeShellApplication {
+        name = "dradis-activate";
+        runtimeInputs = [pkgs.coreutils config.nix.package health];
+        text = builtins.readFile ./_dradis/activate.sh;
+      };
+    in {
       options.dradis = {
         commands = lib.mkOption {
           type = lib.types.attrsOf dradisLib.commandType;
@@ -93,6 +106,12 @@ in {
             inherit (config.dradis) commands;
           };
         };
+        health = lib.mkOption {
+          type = lib.types.package;
+          readOnly = true;
+          default = health;
+          description = "`dradis-health`: snapshot / check <snapshot> / now.";
+        };
       };
 
       config = {
@@ -100,9 +119,9 @@ in {
           repoCommands pkgs
           // {
             switch = {
-              description = "Build and activate the config from the checkout, then run verify";
-              usage = "[--boot|--test] [nh args]";
-              runtimeInputs = [config.programs.nh.package pkgs.gnugrep];
+              description = "Build, activate with automatic rollback if the machine becomes unreachable, then verify";
+              usage = "[--boot|--test] [nh build args]";
+              runtimeInputs = [config.programs.nh.package pkgs.coreutils config.systemd.package];
               script = ''
                 mode=switch
                 args=()
@@ -114,14 +133,33 @@ in {
                   esac
                 done
                 flake=$(dradis_flake)
-                echo "dradis: nh os $mode $flake"
-                # Sandboxed callers (bwrap, e.g. Orca) have no_new_privs, which blocks setuid sudo.
-                # run0 asks PID 1 instead; polkit lets wheel use it without a password.
-                elevation=()
-                if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status; then
-                  elevation=(--elevation-strategy run0)
+                tmp=$(mktemp -d)
+                trap 'rm -rf "$tmp"' EXIT
+
+                echo "dradis: building $flake"
+                nh os build --out-link "$tmp/result" "$flake" "''${args[@]}"
+                new=$(readlink -f "$tmp/result")
+                # keep the build alive until it is the system profile
+                nix-store --add-root "$tmp/gcroot" --realise "$new" >/dev/null
+
+                # Activation runs as a transient root unit (polkit lets wheel start it without a
+                # password, even under no_new_privs), so it completes or rolls back even if this
+                # shell, its terminal or the network goes away. Its output goes to the journal;
+                # follow it here.
+                unit=dradis-switch
+                journalctl --follow --lines=0 --output=cat --unit="$unit" &
+                follower=$!
+                status=0
+                systemd-run --unit="$unit" --wait --collect --quiet --service-type=exec \
+                  --property=StandardOutput=journal --property=StandardError=journal \
+                  ${lib.getExe activate} "$mode" "$new" || status=$?
+                sleep 1
+                kill "$follower" 2>/dev/null || true
+
+                if [ "$status" -ne 0 ]; then
+                  echo "dradis: activation unit failed (exit $status); see journalctl -u $unit" >&2
+                  exit "$status"
                 fi
-                nh os "$mode" "''${elevation[@]}" "$flake" "''${args[@]}"
                 if [ "$mode" != boot ]; then
                   exec /run/current-system/sw/bin/dradis verify
                 fi

@@ -83,6 +83,15 @@ for scope in system user; do
 	fi
 done
 
+# --- Reachability -----------------------------------------------------------------------------
+if failures=$("$VERIFY_HEALTH" now); then
+	echo "✓ Reachable: default route, gateway answers, DNS servers configured, display manager up"
+else
+	errors=$((errors + 1))
+	echo "✗ Not reachable / usable:"
+	printf '%s\n' "$failures" | sed 's/^/    /'
+fi
+
 # --- Journal errors since activation ----------------------------------------------------------
 ignore=$(jq -c '.journalIgnore' "$VERIFY_DATA")
 for scope in system user; do
