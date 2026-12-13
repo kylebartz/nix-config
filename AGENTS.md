@@ -111,8 +111,11 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
 
 ## Git
 
-- Work directly on `main`. Flow: **build → switch → commit → push**. Never push something that
-  hasn't built and switched successfully.
+- Work directly on `main`. Flow: **commit → build → push → switch**. Commit first so the
+  generation carries the commit (boot menu, `dradis generations`); push before switching so
+  GitHub has a record of the change even if the switch or the next boot takes caprica down.
+  Never push something that doesn't build. If the switch rolls back, push a revert or a fix
+  right away, with the reason, so `main` matches a working system again.
 - Commit subjects are past-tense sentences describing the change
   (`Pinned Discord to 1.0.168 until ...`, `Lock on YubiKey removal ...`), with a short body
   explaining _why_ when it isn't obvious.
