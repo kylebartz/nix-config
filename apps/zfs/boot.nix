@@ -2,6 +2,7 @@
   flake.modules.nixos.zfs = {
     config,
     host,
+    lib,
     utils,
     ...
   }: {
@@ -28,7 +29,9 @@
         device = "/dev/zvol/rpool/credstore";
         # Without fido2-device=auto, cryptsetup tries tokens once at start; the key enumerates
         # ~1 s later, so it went straight to the passphrase prompt. Now it waits for the key.
-        crypttabExtraOpts = ["fido2-device=auto" "token-timeout=30"];
+        # mkDefault: with this option set, systemd-cryptsetup ignores any key file, so hosts with
+        # the yubikey aspect drop it in favour of its challenge-response key socket.
+        crypttabExtraOpts = lib.mkDefault ["fido2-device=auto" "token-timeout=30"];
       };
 
       # Manually mount the LUKS credstore before rpool import to have the encryption secret available

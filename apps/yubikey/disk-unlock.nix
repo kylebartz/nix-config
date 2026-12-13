@@ -6,13 +6,23 @@
 # slot 1 also tried), programmed without touch. The response to a fixed challenge is a LUKS
 # passphrase. The challenge isn't secret (it sits in the initrd); the secret never leaves the key.
 # Each key gets its own keyslot, so a backup key is just another enrollment, and revoking one
-# doesn't touch the others. FIDO2 (touch) and the passphrase remain as fallbacks.
+# doesn't touch the others.
+#
+# How it reaches the unlock: the crypttab key file is an AF_UNIX socket. systemd-cryptsetup
+# connects when it gets to the credstore, and a socket-activated service answers with the
+# response. Nothing is ordered in front of the unlock, and the service has a hard time limit, so a
+# missing or busy key only costs a delay before the passphrase prompt; it can never hang the boot.
+# (The first version ran a unit before systemd-cryptsetup with no timeout and kept
+# fido2-device=auto, which makes systemd-cryptsetup ignore key files and wait for a FIDO2 touch:
+# both waited on the key forever.) With a key file, systemd-cryptsetup falls back to the
+# passphrase, not to FIDO2; the FIDO2 keyslot stays usable by hand.
 #
 # Adding a key (also a backup key):
-#   1. ykman otp chalresp --generate 2      (no --touch; slot 2 must be free)
-#   2. dradis disk-key-add                  (asks for an existing disk passphrase)
+#   1. sudo ykman otp chalresp --generate 2      (no --touch; slot 2 must be free)
+#   2. dradis disk-key-add                       (asks for an existing disk passphrase)
 #   3. add its serial to allowedSerials in presence-lock.nix and its U2F mapping to
 #      u2f-mappings.sops.yaml (locking, autologin, login/sudo).
+# Never print a response: it is a disk passphrase.
 {
   flake.modules.nixos.yubikey = {
     config,
@@ -24,7 +34,7 @@
     device = luks.credstore.device;
     challenge = "nix-config/credstore/v1";
     slots = [2 1]; # slots not set up for challenge-response fail in ~1.3 s
-    keyFile = "/run/cryptsetup-keys.d/credstore.key";
+    keySocket = "/run/credstore-yubikey.sock";
     ykchalresp = lib.getExe' pkgs.yubikey-personalization "ykchalresp";
 
     # Prints the response of the first slot whose response opens a keyslot; exit 1 if none.
@@ -48,9 +58,9 @@
       runtimeInputs = [pkgs.coreutils pkgs.cryptsetup];
       text = ''
         slot=$1
-        if ! response=$(${ykchalresp} -"$slot" ${lib.escapeShellArg challenge}); then
+        if ! response=$(${ykchalresp} -"$slot" ${lib.escapeShellArg challenge} 2>/dev/null); then
           echo "slot $slot of the plugged-in key didn't answer. Program it first (no --touch):"
-          echo "  ykman otp chalresp --generate $slot"
+          echo "  sudo ykman otp chalresp --generate $slot"
           exit 1
         fi
         key=$(mktemp -p /run)
@@ -67,40 +77,52 @@
       '';
     };
   in
-    lib.mkIf (luks ? credstore) {
+    # the credstore comes with the zfs aspect (apps/zfs/boot.nix)
+    lib.mkIf config.boot.zfs.enabled {
+      boot.initrd.luks.devices.credstore = {
+        keyFile = keySocket;
+        # fido2-device=auto (zfs aspect default) would make systemd-cryptsetup skip the key file
+        crypttabExtraOpts = [];
+      };
+
       boot.initrd.systemd = {
-        services.credstore-yubikey = {
-          description = "Unlock the credstore with a YubiKey (challenge-response)";
+        sockets.credstore-yubikey = {
+          description = "YubiKey challenge-response key for the credstore";
           wantedBy = ["systemd-cryptsetup@credstore.service"];
           before = ["systemd-cryptsetup@credstore.service"];
-          after = ["zfs-import-rpool-raw.service" "systemd-udev-trigger.service"];
+          unitConfig.DefaultDependencies = "no";
+          listenStreams = [keySocket];
+          socketConfig = {
+            Accept = true;
+            SocketMode = "0600";
+          };
+        };
+        # One instance per connection; whatever it prints is the key (stdout is the socket).
+        services."credstore-yubikey@" = {
+          description = "Answer the credstore key socket from a YubiKey";
           unitConfig.DefaultDependencies = "no";
           serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
+            StandardInput = "socket";
+            StandardOutput = "socket";
+            StandardError = "journal";
+            # never hold up the unlock: on timeout the socket closes and the passphrase prompt follows
+            RuntimeMaxSec = 25;
           };
           path = [pkgs.coreutils pkgs.gnugrep findKey];
           script = ''
-            # wait up to 10 s for any Yubico device (it enumerates ~1 s after this starts)
+            # wait up to 10 s for any Yubico device (it enumerates ~1 s into the initrd)
             for _ in $(seq 1 20); do
               if grep -qs '^1050$' /sys/bus/usb/devices/*/idVendor; then break; fi
               sleep 0.5
             done
-            mkdir -p /run/cryptsetup-keys.d
-            if credstore-yubikey-find >${keyFile}; then
-              chmod 0400 ${keyFile}
-              echo "found an enrolled YubiKey; unlocking without a touch"
+            if credstore-yubikey-find; then
+              echo "found an enrolled YubiKey; unlocking without a touch" >&2
             else
-              rm -f ${keyFile}
-              echo "no enrolled YubiKey answered; falling back to FIDO2 / passphrase"
+              echo "no enrolled YubiKey answered; the passphrase prompt follows" >&2
+              exit 1
             fi
           '';
         };
-        # the key file is only for this unlock
-        services."systemd-cryptsetup@credstore".serviceConfig.ExecStartPost = [
-          "-${pkgs.coreutils}/bin/rm -f ${keyFile}"
-        ];
-        storePaths = [pkgs.coreutils];
       };
 
       dradis.rebootChecks.disk-unlock = {
