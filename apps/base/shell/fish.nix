@@ -18,11 +18,16 @@
       functions = {
         fish_greeting = "";
       };
+      # Tab accepts the autosuggestion when one is showing, otherwise completes as usual
+      interactiveShellInit = ''
+        bind tab 'if commandline --showing-suggestion; commandline -f accept-autosuggestion; else; commandline -f complete; end'
+      '';
       shellAliases = {
         ".." = "cd ..";
         "..." = "cd ../..";
         cat = "bat";
         ls = "eza";
+        ll = "eza -la";
         grep = "rg";
 
         us = "systemctl --user";
