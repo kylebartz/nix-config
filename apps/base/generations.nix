@@ -30,9 +30,13 @@
 
         {
           printf 'GEN\tBUILT\tCOMMIT\tBOOT\tNOW\tCHANGE\n'
-          for link in $(ls -1v "$profiles"/system-*-link | tail -n "$count" | tac); do
+          gens=()
+          for link in "$profiles"/system-*-link; do
             gen=''${link##*/system-}
-            gen=''${gen%-link}
+            gens+=("''${gen%-link}")
+          done
+          for gen in $(printf '%s\n' "''${gens[@]}" | sort -rn | head -n "$count"); do
+            link=$profiles/system-$gen-link
             path=$(readlink -f "$link")
             built=$(stat -c %y "$link" | cut -c1-16)
 
