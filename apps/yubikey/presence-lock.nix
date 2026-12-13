@@ -42,6 +42,27 @@
     };
 
     systemd.services = {
+      # Key present = unlocked, at boot too: let greetd autologin (apps/desktop/common/greetd.nix)
+      # only when an allowed key is plugged in. Runs as root, since nobody's logged in yet to
+      # have access to the key.
+      yubikey-autologin-gate = {
+        description = "Allow autologin when an allowed YubiKey is plugged in";
+        wantedBy = ["display-manager.service"];
+        before = ["display-manager.service"];
+        serviceConfig.Type = "oneshot";
+        script = ''
+          rm -f /run/autologin-allowed
+          for _ in 1 2 3 4 5; do
+            if ${allowedKeyPresent}; then
+              touch /run/autologin-allowed
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "no allowed YubiKey present; the greeter will ask for a login"
+        '';
+      };
+
       yubikey-presence-lock = {
         description = "Lock sessions when the YubiKey is removed";
         serviceConfig.Type = "oneshot";

@@ -11,11 +11,24 @@
     defaultCmd = {
       hyprland = "${lib.getExe config.programs.uwsm.package} start -e -D Hyprland hyprland.desktop";
     };
+
+    # Autologin once per boot, but only when something vouched for it by creating
+    # /run/autologin-allowed before greetd started (the yubikey aspect does, when an allowed key
+    # is plugged in). Otherwise this exits at once and greetd shows the normal greeter.
+    users = lib.attrNames host.users;
+    autologin = lib.optionalAttrs (defaultCmd ? ${host.compositor} && lib.length users == 1) {
+      user = lib.head users;
+      command = toString (pkgs.writeShellScript "autologin-if-allowed" ''
+        [ -e /run/autologin-allowed ] || exit 0
+        exec ${defaultCmd.${host.compositor}}
+      '');
+    };
   in {
     services.greetd = {
       enable = true;
       useTextGreeter = true;
       settings = {
+        initial_session = lib.mkIf (autologin != {}) autologin;
         default_session = {
           command = lib.concatStringsSep " " (
             [

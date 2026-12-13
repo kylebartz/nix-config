@@ -17,13 +17,19 @@
 
       # Creates systemd-cryptsetup@credstore
       #
-      # FIDO2 unlock: systemd-cryptsetup automatically tries any FIDO2 token enrolled in the
-      # LUKS2 header (initrd FIDO2 support is on by default), falling back to the passphrase.
-      # Enrolled per-key, not declaratively:
+      # FIDO2 unlock with the YubiKey, no PIN and no touch, so boots need no one at the console;
+      # the passphrase slot stays as the fallback. Enrolled per-key, not declaratively:
       #   sudo systemd-cryptenroll /dev/zvol/rpool/credstore --fido2-device=auto \
       #     --fido2-with-client-pin=no --fido2-with-user-presence=no
+      # Check the token's flags (`fido2-up-required` must be false) with
+      #   sudo cryptsetup luksDump --dump-json-metadata /dev/zvol/rpool/credstore | jq .tokens
       # List/remove slots with `sudo systemd-cryptenroll /dev/zvol/rpool/credstore [--wipe-slot=N]`
-      luks.devices.credstore.device = "/dev/zvol/rpool/credstore";
+      luks.devices.credstore = {
+        device = "/dev/zvol/rpool/credstore";
+        # Without fido2-device=auto, cryptsetup tries tokens once at start; the key enumerates
+        # ~1 s later, so it went straight to the passphrase prompt. Now it waits for the key.
+        crypttabExtraOpts = ["fido2-device=auto" "token-timeout=30"];
+      };
 
       # Manually mount the LUKS credstore before rpool import to have the encryption secret available
       systemd.mounts = [
