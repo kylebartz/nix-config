@@ -47,7 +47,14 @@
           # Alias for localhost if it's the same host
           extraHostNames = lib.optional (name == hostName) "localhost";
         })
-        hosts;
+        hosts
+        // {
+          # https://api.github.com/meta (ssh_keys); remotes are HTTPS, this is for the odd ssh clone
+          github = {
+            hostNames = ["github.com"];
+            publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+          };
+        };
     };
 
     preserve.users.directories = [".ssh"];

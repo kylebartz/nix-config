@@ -2,8 +2,10 @@
   flake.modules.homeManager.base = {
     programs.gh = {
       enable = true;
+      # HTTPS through gh's credential helper: SSH to GitHub goes through the 1Password agent,
+      # whose per-use approval prompt a headless agent session can't answer.
       settings = {
-        git_protocol = "ssh";
+        git_protocol = "https";
       };
     };
 
