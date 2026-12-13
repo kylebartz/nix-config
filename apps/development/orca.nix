@@ -16,16 +16,23 @@
       ".local/bin/orca-ide"
     ];
 
-    # The one Orca runtime on this machine, so phone (and other) clients reach agents without
-    # anyone logged in (the user manager starts at boot via linger, see apps/users). It runs
-    # Electron (this profile has SSH targets, which the lighter orcad can't serve yet), which
-    # needs an X display for browser panes; with Xvfb on PATH it starts its own when there is
-    # no session. The desktop launcher doesn't start a second Orca: it asks this one for a
-    # window, which only shows up while it runs on the session's display (see below).
+    # One Orca runtime serves this profile at a time, either of two:
+    #   orca-serve    headless (`orca serve`, never opens a window). Starts at boot without
+    #                 a login (linger, see apps/users) so the phone reaches agents.
+    #   orca-desktop  the desktop app, started from the launcher. It serves the phone too.
+    # They conflict: opening the app stops the server, and the server comes back when the app
+    # exits or the session ends. Agent terminals live in Orca's terminal daemon and survive
+    # the handover. Launching the app while the server holds the profile would only hand the
+    # request to the server, which has no window to show.
     systemd.user.services.orca-serve = {
-      Unit.Description = "Orca runtime server";
+      Unit = {
+        Description = "Orca runtime server (headless)";
+        Conflicts = ["orca-desktop.service"];
+      };
       Service = {
         ExecStart = "${lib.getExe' pkgs.local.orca-ide.cli "orca-cli"} serve --supervise";
+        # Electron (this profile has SSH targets, which the lighter orcad can't serve yet);
+        # browser panes need an X display, so it starts Xvfb when there is no session
         Environment = ["PATH=${pkgs.xvfb}/bin:/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin"];
         # --supervise restarts the server itself and exits 0 when it gives up
         Restart = "on-failure";
@@ -33,27 +40,41 @@
       Install.WantedBy = ["default.target"];
     };
 
-    # Move orca-serve onto the desktop while a graphical session runs (uwsm has imported
-    # WAYLAND_DISPLAY/DISPLAY into the user manager by graphical-session.target), and back to
-    # headless when it ends: drop the dead session's display variables first, or the server
-    # would keep reconnecting to a display that's gone. Agent terminals live in Orca's terminal
-    # daemon and survive the restart.
-    systemd.user.services.orca-serve-display = {
+    systemd.user.services.orca-desktop = {
       Unit = {
-        Description = "Run the Orca server on the graphical session's display";
+        Description = "Orca desktop app";
+        Conflicts = ["orca-serve.service"];
         PartOf = ["graphical-session.target"];
-        After = ["graphical-session.target"];
+        After = ["graphical-session.target" "orca-serve.service"];
+        # a switch must not close the open app
+        X-SwitchMethod = "keep-old";
       };
       Service = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        ExecStart = "${pkgs.systemd}/bin/systemctl --user restart orca-serve.service";
-        ExecStop = [
-          "${pkgs.systemd}/bin/systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY"
-          "${pkgs.systemd}/bin/systemctl --user restart orca-serve.service"
-        ];
+        ExecStart = lib.getExe pkgs.local.orca-ide;
+        ExecStopPost = "${pkgs.systemd}/bin/systemctl --user --no-block start orca-serve.service";
+        Slice = "app-graphical.slice";
       };
-      Install.WantedBy = ["graphical-session.target"];
+    };
+
+    # Replaces the package's entry (same id): start the app unit, or hand links and focus
+    # requests to the running app. (A link that cold-starts the app only opens it.)
+    xdg.desktopEntries.orca-ide = {
+      name = "Orca";
+      genericName = "IDE";
+      comment = "Next-gen IDE for parallel agentic development";
+      icon = "orca-ide";
+      exec = "${pkgs.writeShellScript "orca-desktop-open" ''
+        if ${pkgs.systemd}/bin/systemctl --user is-active --quiet orca-desktop.service; then
+          exec ${lib.getExe pkgs.local.orca-ide} "$@"
+        fi
+        exec ${pkgs.systemd}/bin/systemctl --user start orca-desktop.service
+      ''} %U";
+      categories = ["Development" "IDE"];
+      mimeType = ["text/markdown" "text/csv" "text/tab-separated-values" "x-scheme-handler/orca"];
+      settings = {
+        StartupWMClass = "orca";
+        Keywords = "IDE;agent;agents;AI;coding;terminal;git;worktree;";
+      };
     };
   };
 }

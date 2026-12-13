@@ -104,7 +104,8 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   `dradis reboot`, which runs safety checks (no switch running, `dradis.rebootChecks` such as
   the disk-unlock YubiKey being present) and needs `--yes`; pass `--yes` only after Kyle has
   confirmed. After boot the headless Orca server (`orca-serve` user unit, started by linger, no
-  login needed) is what Kyle reconnects to.
+  login needed) is what Kyle reconnects to. Opening the desktop app (`orca-desktop` user unit)
+  takes over from it, and it comes back when the app exits (`apps/development/orca.nix`).
 - If activation fails or rolls back, the boot default is unchanged; read the output
   (`journalctl -u dradis-switch`), fix, rebuild.
 
