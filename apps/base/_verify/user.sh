@@ -138,7 +138,8 @@ else
 fi
 counts=$(printf '%s\n' "$out" | sed -n 's/^__counts //p')
 if [ -n "$counts" ]; then
-	printf '%s\n' "$out" | grep -v '^__counts '
+	# grep exits 1 when nothing is left to print (always with --quick); not a failure
+	printf '%s\n' "$out" | grep -v '^__counts ' || true
 	read -r w e <<<"$counts"
 	warnings=$((warnings + w))
 	errors=$((errors + e))
