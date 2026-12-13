@@ -55,29 +55,37 @@
               esac
             fi
 
-            if [ -z "$entries" ]; then
-              boot="?"
-            else
-              boot=$(jq -r --arg g "$gen" '
-                [.[] | select(.version == $g)][0]
-                | if . == null then "not in menu"
-                  elif .triesLeft == null then "good"
-                  elif .triesLeft == 0 then "failed"
-                  else "untested" end' <<<"$entries")
-            fi
-
             now=()
             [ "$path" = "$running" ] && now+=(running)
-            [ "$path" = "$booted" ] && now+=(booted)
+            if [ -z "$entries" ]; then
+              boot="?"
+              # without the menu, identical generations can't be told apart; mark them all
+              [ "$path" = "$booted" ] && now+=(booted)
+            else
+              IFS=$'\t' read -r boot selected < <(jq -r --arg g "$gen" '
+                [.[] | select(.version == $g)][0]
+                | if . == null then ["not in menu", false]
+                  else [(if .triesLeft == null then "good"
+                         elif .triesLeft == 0 then "failed"
+                         elif (.triesDone // 0) > 0 then "tried \(.triesDone)x, \(.triesLeft) left"
+                         else "untested" end), .isSelected] end
+                | @tsv' <<<"$entries")
+              [ "$selected" = true ] && now+=(booted)
+            fi
             [ "$path" = "$default" ] && now+=(default)
             printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$gen" "$built" "$commit" "$boot" \
               "$(IFS=,; echo "''${now[*]:--}")" "$change"
           done
         } | column -t -s $'\t'
         echo
-        echo "BOOT: good = booted and passed the health check; untested = gets up to 3 tries;"
-        echo "failed = used its tries, the menu skips it. NOW: running = active now, booted = what"
-        echo "this boot started with, default = what the next boot picks. + = uncommitted changes."
+        cat <<'LEGEND'
+        BOOT  good      booted and passed the health check
+              untested  never booted; gets up to 3 tries
+              tried     booted but never passed (hung, crashed or reset); tries left shown
+              failed    used all its tries; the menu skips it
+        NOW   running = active now, booted = the menu entry this boot started from,
+              default = what the next boot picks. A + after the commit = uncommitted changes.
+        LEGEND
       '';
     };
   };
