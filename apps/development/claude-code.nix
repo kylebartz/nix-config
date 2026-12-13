@@ -24,12 +24,12 @@
         env = {
           ENABLE_LSP_TOOL = "1";
           # Claude's Bash tool runs non-interactive bash, which never reaches the interactive
-          # direnv hook; BASH_ENV makes every such shell load the nearest allowed .envrc.
-          BASH_ENV = "${pkgs.writeText "claude-direnv-bash-env.sh" ''
-            # BASH_ENV is cleared for direnv itself: it evaluates .envrc in a child bash that
-            # would otherwise source this file again and recurse until the process table is full.
+          # direnv hook. Claude runs this file ahead of every Bash command, so each one loads
+          # the nearest allowed .envrc. (Not BASH_ENV: every command first sources the shell
+          # snapshot taken at session start, whose PATH replaced the devshell's.)
+          CLAUDE_ENV_FILE = "${pkgs.writeText "claude-direnv-env.sh" ''
             if command -v direnv >/dev/null 2>&1; then
-              eval "$(BASH_ENV= direnv export bash)"
+              eval "$(direnv export bash)"
             fi
           ''}";
         };
@@ -44,7 +44,7 @@
           "Bash(*user.name=*)"
           "Bash(*user.email=*)"
           "Bash(git config --global *)"
-          # BASH_ENV runs whatever .envrc is allowed; trusting one stays a human decision
+          # CLAUDE_ENV_FILE runs whatever .envrc is allowed; trusting one stays a human decision
           "Bash(*direnv allow*)"
         ];
       };
