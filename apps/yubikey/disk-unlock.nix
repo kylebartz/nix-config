@@ -115,12 +115,18 @@
               if grep -qs '^1050$' /sys/bus/usb/devices/*/idVendor; then break; fi
               sleep 0.5
             done
-            if credstore-yubikey-find; then
-              echo "found an enrolled YubiKey; unlocking without a touch" >&2
-            else
-              echo "no enrolled YubiKey answered; the passphrase prompt follows" >&2
-              exit 1
-            fi
+            # The USB device shows up ~0.3 s before the key answers challenges (seen 2026-12-18:
+            # one immediate try failed and the boot fell back to the passphrase), so keep trying
+            # for up to 12 s. RuntimeMaxSec still bounds the whole wait.
+            deadline=$((SECONDS + 12))
+            until credstore-yubikey-find; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "no enrolled YubiKey answered; the passphrase prompt follows" >&2
+                exit 1
+              fi
+              sleep 1
+            done
+            echo "found an enrolled YubiKey; unlocking without a touch" >&2
           '';
         };
       };
