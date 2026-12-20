@@ -31,6 +31,27 @@
       # when running on PipeWire.
       env.SDL_AUDIODRIVER = "pulse";
     };
+
+    # Discord gets the shared screen through the portal, so it can't tell which app owns it and
+    # feeds every app's audio (notifications included) into its share. Drop any link into its
+    # capture node that doesn't come from Moonlight, so the share only carries the stream.
+    discord-share-moonlight-only = pkgs.writeShellApplication {
+      name = "discord-share-moonlight-only";
+      runtimeInputs = [pkgs.pipewire pkgs.gawk];
+      text = ''
+        prune() {
+          pw-link -l -I | awk '
+            /^ *[0-9]+ [^ ]/ { inp = ($2 ~ /^discord_capture:input_/); next }
+            inp && $2 == "|<-" && $4 !~ /^Moonlight:/ { print $1 }
+          ' | while read -r link; do pw-link -d "$link" || true; done
+        }
+
+        prune
+        pw-link -m -l | while read -r line; do
+          if [[ $line == *discord_capture:input_* ]]; then prune; fi
+        done
+      '';
+    };
   in {
     home.packages = [moonlight];
 
@@ -68,6 +89,21 @@
           idle_inhibit = "fullscreen";
         }
       ];
+    };
+
+    systemd.user.services.discord-share-moonlight-only = {
+      Unit = {
+        Description = "Keep Discord screen-share audio to Moonlight only";
+        After = ["pipewire.service"];
+        PartOf = ["graphical-session.target"];
+      };
+      Service = {
+        ExecStart = lib.getExe discord-share-moonlight-only;
+        # pw-link's monitor exits when PipeWire restarts
+        Restart = "always";
+        RestartSec = 2;
+      };
+      Install.WantedBy = ["graphical-session.target"];
     };
 
     home.preserve.files = [".config/Moonlight Game Streaming Project/Moonlight.conf"];
