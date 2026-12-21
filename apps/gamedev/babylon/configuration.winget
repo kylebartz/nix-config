@@ -1,0 +1,137 @@
+# yaml-language-server: $schema=https://aka.ms/configuration-dsc-schema/0.2
+#
+# Babylon's base state for game modding / reverse engineering. Applied with `bt provision`
+# (which first creates a restore point); `bt provision --test` reports drift.
+#
+# Packages without a version are installed if missing and otherwise left to `winget upgrade`.
+# Tools that agents talk to are pinned, so a version change is a reviewed commit here.
+properties:
+  configurationVersion: 0.2.0
+  resources:
+    # --- shell and basics -------------------------------------------------------------------
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: pwsh
+      directives:
+        description: PowerShell 7
+        securityContext: elevated
+      settings:
+        id: Microsoft.PowerShell
+        source: winget
+    - resource: PSDscResources/Registry
+      id: ssh-default-shell
+      dependsOn: [pwsh]
+      directives:
+        description: SSH sessions land in PowerShell 7 instead of Windows PowerShell 5.1
+        securityContext: elevated
+      settings:
+        Key: HKEY_LOCAL_MACHINE\SOFTWARE\OpenSSH
+        ValueName: DefaultShell
+        ValueData: C:\Program Files\PowerShell\7\pwsh.exe
+        ValueType: String
+        Ensure: Present
+        Force: true
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: git
+      directives:
+        description: Git
+        securityContext: elevated
+      settings:
+        id: Git.Git
+        source: winget
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: uv
+      directives:
+        description: uv, installs the pinned Python tools below
+      settings:
+        id: astral-sh.uv
+        source: winget
+    # --- working directory --------------------------------------------------------------------
+    - resource: PSDscResources/Script
+      id: dev-dir
+      directives:
+        description: C:\dev (deployments, dumps, bt's files), excluded from Defender scans
+        securityContext: elevated
+      settings:
+        GetScript: |
+          @{ Result = ((Get-MpPreference).ExclusionPath -join ';') }
+        TestScript: |
+          (Test-Path 'C:\dev') -and ((Get-MpPreference).ExclusionPath -contains 'C:\dev')
+        SetScript: |
+          New-Item -ItemType Directory -Force -Path 'C:\dev' | Out-Null
+          Add-MpPreference -ExclusionPath 'C:\dev'
+    # --- debugging and inspection -------------------------------------------------------------
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: x64dbg
+      directives:
+        description: x64dbg
+      settings:
+        id: x64dbg.x64dbg
+        source: winget
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: windbg
+      directives:
+        description: WinDbg (crash dumps, cdb-style scripting)
+      settings:
+        id: Microsoft.WinDbg
+        source: winget
+    - resource: Microsoft.WinGet.DSC/WinGetPackage
+      id: sysinternals
+      directives:
+        description: Sysinternals Suite (Procmon, Process Explorer, ProcDump, DebugView)
+      settings:
+        id: Microsoft.Sysinternals.Suite
+        source: winget
+    # --- agent-facing tools (pinned) ----------------------------------------------------------
+    - resource: PSDscResources/Script
+      id: frida
+      dependsOn: [uv]
+      directives:
+        description: Frida 17.32.1 (frida-tools 14.13.2), run on Babylon over SSH
+      settings:
+        GetScript: |
+          $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+          if (-not $uv) { $uv = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe' }
+          @{ Result = ((& $uv tool list 2>$null) -join ';') }
+        TestScript: |
+          $frida = Join-Path $env:USERPROFILE '.local\bin\frida.exe'
+          (Test-Path $frida) -and ((& $frida --version 2>$null) -eq '17.32.1')
+        SetScript: |
+          $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+          if (-not $uv) { $uv = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe' }
+          & $uv tool install --force 'frida-tools==14.13.2' --with 'frida==17.32.1'
+          if ($LASTEXITCODE -ne 0) { throw "uv tool install frida-tools failed ($LASTEXITCODE)" }
+    - resource: PSDscResources/Environment
+      id: no-telemetry
+      directives:
+        description: Opt Windows-MCP (and other PostHog-instrumented tools) out of telemetry
+        securityContext: elevated
+      settings:
+        Name: ANONYMIZED_TELEMETRY
+        Value: "false"
+        Ensure: Present
+        Target: [Process, Machine]
+    - resource: PSDscResources/Script
+      id: windows-mcp
+      dependsOn: [uv, no-telemetry]
+      directives:
+        description: >-
+          Windows-MCP 0.9.1 in the logged-in desktop session (per-user logon task), bound to localhost; caprica reaches it through an SSH tunnel
+      settings:
+        GetScript: |
+          $t = Get-ScheduledTask -TaskName 'windows-mcp-server' -ErrorAction SilentlyContinue
+          @{ Result = if ($t) { $t.State.ToString() } else { 'missing' } }
+        TestScript: |
+          $wm = Join-Path $env:USERPROFILE '.local\bin\windows-mcp.exe'
+          $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+          if (-not $uv) { $uv = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe' }
+          $pinned = (& $uv tool list 2>$null) -match '^windows-mcp v0\.9\.1$'
+          $task = Get-ScheduledTask -TaskName 'windows-mcp-server' -ErrorAction SilentlyContinue
+          [bool]((Test-Path $wm) -and $pinned -and $task)
+        SetScript: |
+          $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+          if (-not $uv) { $uv = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe' }
+          & $uv tool install --force --python 3.14 'windows-mcp==0.9.1'
+          if ($LASTEXITCODE -ne 0) { throw "uv tool install windows-mcp failed ($LASTEXITCODE)" }
+          $wm = Join-Path $env:USERPROFILE '.local\bin\windows-mcp.exe'
+          & $wm install --transport streamable-http --host 127.0.0.1 --port 8000
+          if ($LASTEXITCODE -ne 0) { throw "windows-mcp install failed ($LASTEXITCODE)" }

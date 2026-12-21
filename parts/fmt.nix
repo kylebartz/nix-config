@@ -16,12 +16,15 @@
         deadnix.enable = true;
         jsonfmt.enable = true;
         prettier.enable = true;
+        ruff-format.enable = true;
         shfmt.enable = true;
         statix.enable = true;
         yamlfmt.enable = true;
       };
       settings = {
         on-unmatched = "fatal";
+        # winget configuration files (apps/gamedev/babylon) are YAML
+        formatter.yamlfmt.includes = ["*.winget"];
         global.excludes = [
           "*.envrc"
           ".editorconfig"

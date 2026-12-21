@@ -19,6 +19,7 @@
       desktop
       programs
       development
+      gamedev
       messaging
       browser
       gaming
