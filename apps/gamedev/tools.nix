@@ -15,6 +15,7 @@
       ".config/imhex"
       ".local/share/imhex"
     ];
-    home.preserve.ephemeral = [".cache/ghidra/"];
+    # Ghidra's cache, and the JDK's font cache (regenerated at startup)
+    home.preserve.ephemeral = [".cache/ghidra/" ".java/fonts/"];
   };
 }
