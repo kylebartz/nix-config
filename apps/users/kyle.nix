@@ -16,7 +16,7 @@
           "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIER+H2VfcVnxFNA7nZ1xZoPKp93LPnWvrnGVZ3Bux4FZ"
           # caprica-agents: YubiKey-backed, usable without touch while plugged in, only from caprica
           # (LAN, Tailscale, itself); see apps/yubikey/ssh-agent-key.nix
-          ''no-touch-required,from="192.168.1.103,100.92.110.75,127.0.0.1,::1" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFgff2+TIuzR2pj286K4lXRq2N4lPjituYiASCFiGmymAAAABHNzaDo= caprica-agents''
+          ''no-touch-required,from="192.168.1.103,100.92.110.75,127.0.0.0/8,::1" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFgff2+TIuzR2pj286K4lXRq2N4lPjituYiASCFiGmymAAAABHNzaDo= caprica-agents''
         ];
         hashedPassword = null; # TODO: sops?
       };
