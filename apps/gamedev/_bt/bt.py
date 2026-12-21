@@ -7,6 +7,7 @@ Configuration comes from the wrapper's environment (see package.nix):
   BT_HOST           ssh host alias for Babylon
   BT_MACS           space-separated MACs for Wake-on-LAN
   BT_WINGET_CONFIG  winget configuration applied by `bt provision`
+  BT_MCP_PROXY      mcp-proxy binary, for `bt mcp`
 """
 
 import argparse
@@ -14,6 +15,7 @@ import base64
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -21,6 +23,15 @@ import time
 HOST = os.environ.get("BT_HOST", "babylon")
 MACS = os.environ.get("BT_MACS", "").split()
 WINGET_CONFIG = os.environ.get("BT_WINGET_CONFIG", "")
+MCP_PROXY = os.environ.get("BT_MCP_PROXY", "mcp-proxy")
+
+# MCP servers that run on Babylon over streamable HTTP, bound to its localhost. `bt mcp <name>`
+# tunnels to one and serves it on stdio, so every AI harness can use it as a plain command.
+MCP_SERVERS = {
+    # Windows-MCP: Babylon's desktop (screenshots, UI tree, input, apps); runs in the logged-in
+    # session, started at logon by the winget configuration
+    "windows": {"port": 8000, "path": "/mcp"},
+}
 REMOTE_DIR = "C:/dev/bt"
 # Babylon's sshd runs remote commands through its DefaultShell (PowerShell 7 once provisioned),
 # which reports any failure of a native command as exit code 1; pass the real code through.
@@ -176,39 +187,84 @@ def cmd_exec(a):
     return run_ps(script).returncode
 
 
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_for_port(port, proc, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return False
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def cmd_mcp(a):
+    """stdio MCP server bridged to a server on Babylon. Fails fast (never wakes Babylon), so a
+    harness starting it while Babylon sleeps just reports the server as unavailable."""
+    server = MCP_SERVERS[a.name]
+    if not reachable(timeout=4):
+        die(
+            f"{HOST} is not reachable (asleep?); run `bt wake --wait`, then reconnect the server"
+        )
+    port = free_port()
+    tunnel = subprocess.Popen(
+        [
+            "ssh",
+            *SSH_OPTS,
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-L",
+            f"127.0.0.1:{port}:127.0.0.1:{server['port']}",
+            HOST,
+        ],
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        if not wait_for_port(port, tunnel):
+            die(f"could not tunnel to {a.name} on {HOST}")
+        url = f"http://127.0.0.1:{port}{server['path']}"
+        # stdin/stdout are the harness's MCP stream; mcp-proxy logs to stderr
+        return subprocess.run(
+            [MCP_PROXY, "--transport", "streamablehttp", "--log-level", "WARNING", url]
+        ).returncode
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        tunnel.terminate()
+
+
 def cmd_push(a):
     push(a.local, a.remote)
     return 0
 
 
 def cmd_provision(a):
+    """Dry run (report drift) by default; --apply makes Babylon match the configuration."""
     if not WINGET_CONFIG:
         die("no winget configuration set (BT_WINGET_CONFIG)")
     remote = f"{REMOTE_DIR}/configuration.winget"
     push(WINGET_CONFIG, remote)
     win_remote = remote.replace("/", "\\")
     flags = "--accept-configuration-agreements --disable-interactivity"
-    if a.test:
-        # exit code is non-zero when the machine has drifted from the configuration
-        return run_ps(
-            f"winget configure test -f '{win_remote}' {flags}\nexit $LASTEXITCODE"
-        ).returncode
-    if not a.no_restore_point:
-        print("bt: creating a restore point")
-        r = run_ps(
-            "Checkpoint-Computer -Description 'bt provision' -RestorePointType MODIFY_SETTINGS"
-            " -WarningVariable w -WarningAction SilentlyContinue\n"
-            'if ($w) { "restore point skipped: $w" }\n'
-            "$last = Get-ComputerRestorePoint | Select-Object -Last 1\n"
-            "if (-not $last) { Write-Error 'no restore point exists'; exit 1 }\n"
-            '"latest restore point: $($last.Description) at "'
-            " + $last.ConvertToDateTime($last.CreationTime)",
-        )
-        if r.returncode != 0:
-            die("no restore point; rerun with --no-restore-point to provision anyway")
-    return run_ps(
-        f"winget configure -f '{win_remote}' {flags}\nexit $LASTEXITCODE"
+    # `winget configure test` exits non-zero when the machine has drifted
+    verb = "configure" if a.apply else "configure test"
+    rc = run_ps(
+        f"winget {verb} -f '{win_remote}' {flags}\nexit $LASTEXITCODE"
     ).returncode
+    if not a.apply and rc != 0:
+        print(
+            "bt: Babylon differs from its configuration; `bt provision --apply` to fix"
+        )
+    return rc
 
 
 def main():
@@ -233,16 +289,22 @@ def main():
     s.add_argument("command", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_exec)
 
+    s = sub.add_parser("mcp", help="serve one of Babylon's MCP servers on stdio")
+    s.add_argument("name", choices=sorted(MCP_SERVERS))
+    s.set_defaults(fn=cmd_mcp)
+
     s = sub.add_parser("push", help="copy a file to Babylon")
     s.add_argument("local")
     s.add_argument("remote", help="e.g. C:/dev/foo.txt")
     s.set_defaults(fn=cmd_push)
 
     s = sub.add_parser(
-        "provision", help="apply (or --test) Babylon's winget configuration"
+        "provision",
+        help="compare Babylon with its winget configuration (dry run), or --apply it",
     )
-    s.add_argument("--test", action="store_true", help="only report drift")
-    s.add_argument("--no-restore-point", action="store_true")
+    mode = s.add_mutually_exclusive_group()
+    mode.add_argument("--dry", action="store_true", help="only report drift (default)")
+    mode.add_argument("--apply", action="store_true", help="make Babylon match")
     s.set_defaults(fn=cmd_provision)
 
     a = p.parse_args()

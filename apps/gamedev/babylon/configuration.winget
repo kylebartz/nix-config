@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/configuration-dsc-schema/0.2
 #
-# Babylon's base state for game modding / reverse engineering. Applied with `bt provision`
-# (which first creates a restore point); `bt provision --test` reports drift.
+# Babylon's base state for game modding / reverse engineering. `bt provision` reports drift;
+# `bt provision --apply` makes Babylon match.
 #
 # Packages without a version are installed if missing and otherwise left to `winget upgrade`.
 # Tools that agents talk to are pinned, so a version change is a reviewed commit here.

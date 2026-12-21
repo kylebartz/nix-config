@@ -4,7 +4,8 @@
 {
   flake.modules.homeManager.gamedev = {pkgs, ...}: {
     home.packages = with pkgs; [
-      ghidra
+      # ReVa serves Ghidra to agents over MCP (localhost:8080, see mcp.nix)
+      (ghidra.withExtensions (e: [e.reva]))
       imhex
     ];
 
