@@ -5,6 +5,8 @@
   installDir = "C:/Games/Steam/steamapps/common/CODE VEIN";
   # relative paths are relative to installDir; %VARS% are expanded on Babylon
   exe = "CodeVein/Binaries/Win64/CodeVein-Win64-Shipping.exe";
+  # process names `bt game stop` also ends (Steam counts them as the game still running)
+  leftovers = ["CrashReportClient"];
   saves = "%LOCALAPPDATA%/CodeVein/Saved/SaveGames";
   logs = {
     game = "%LOCALAPPDATA%/CodeVein/Saved/Logs/CodeVein.log";

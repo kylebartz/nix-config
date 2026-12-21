@@ -289,6 +289,8 @@ $Work = 'C:\dev\bt\' + $G.id
 New-Item -ItemType Directory -Force $Work | Out-Null
 $ProcName = [IO.Path]::GetFileNameWithoutExtension($G.exe)
 function GameProc {{ Get-Process -Name $ProcName -ErrorAction SilentlyContinue }}
+# helpers that outlive the game, e.g. UE4's crash reporter; Steam counts them as the game running
+function Leftovers {{ @($G.leftovers) | Where-Object {{ $_ }} | ForEach-Object {{ Get-Process -Name $_ -ErrorAction SilentlyContinue }} }}
 function NotRunning {{
   if (GameProc) {{ throw "$($G.name) is running; stop it first: bt game $($G.id) stop" }}
 }}
@@ -347,6 +349,7 @@ $m = Join-Path $Work 'deployed.json'
     # there) does the launch, as it would for a player.
     "start": r"""
 if (GameProc) { "$($G.name) is already running (pid $((GameProc).Id))"; exit 0 }
+if (Leftovers) { throw "$((Leftovers).Name -join ', ') is still running (crashed earlier?); bt game $($G.id) stop clears it" }
 if ($BackupFirst) { BackupSaves 'auto' }
 $user = (Get-CimInstance Win32_ComputerSystem).UserName
 if (-not $user) { throw 'nobody is logged in to the desktop' }
@@ -366,11 +369,11 @@ while (-not (GameProc)) {
     # A hard kill: UE4 games save at checkpoints, not on exit, and a request to close the window
     # can't reach another session's desktop from here.
     "stop": r"""
-$p = GameProc
+$p = @(GameProc) + @(Leftovers)
 if (-not $p) { "$($G.name) is not running"; exit 0 }
 $p | Stop-Process -Force
 $p | Wait-Process -Timeout 30
-"$($G.name) stopped"
+"stopped: $(($p | ForEach-Object Name | Sort-Object -Unique) -join ', ')"
 """,
 }
 
