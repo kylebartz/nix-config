@@ -7,5 +7,14 @@
       ghidra
       imhex
     ];
+
+    # Ghidra projects live in each project's checkout (under ~/Code); these are app settings,
+    # ImHex's recent files, and its installed patterns/workspaces.
+    home.preserve.directories = [
+      ".config/ghidra"
+      ".config/imhex"
+      ".local/share/imhex"
+    ];
+    home.preserve.ephemeral = [".cache/ghidra/"];
   };
 }
