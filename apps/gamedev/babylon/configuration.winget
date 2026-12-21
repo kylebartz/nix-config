@@ -74,13 +74,43 @@ properties:
       settings:
         id: Microsoft.WinDbg
         source: winget
-    - resource: Microsoft.WinGet.DSC/WinGetPackage
+    # Not winget: Microsoft replaces SysinternalsSuite.zip in place, so winget's recorded hash goes
+    # stale ("Installer hash does not match"). Download it directly and check the signature.
+    - resource: PSDscResources/Script
       id: sysinternals
       directives:
-        description: Sysinternals Suite (Procmon, Process Explorer, ProcDump, DebugView)
+        description: Sysinternals Suite (Procmon, Process Explorer, ProcDump, DebugView) in C:\Tools\Sysinternals
+        securityContext: elevated
       settings:
-        id: Microsoft.Sysinternals.Suite
-        source: winget
+        GetScript: |
+          @{ Result = [string](Test-Path 'C:\Tools\Sysinternals\procmon64.exe') }
+        TestScript: |
+          Test-Path 'C:\Tools\Sysinternals\procmon64.exe'
+        SetScript: |
+          $zip = Join-Path $env:TEMP 'SysinternalsSuite.zip'
+          Invoke-WebRequest -UseBasicParsing 'https://download.sysinternals.com/files/SysinternalsSuite.zip' -OutFile $zip
+          $stage = Join-Path $env:TEMP 'SysinternalsSuite'
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          Expand-Archive $zip $stage
+          $sig = Get-AuthenticodeSignature (Join-Path $stage 'procmon64.exe')
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "Sysinternals download is not validly signed by Microsoft ($($sig.Status))"
+          }
+          New-Item -ItemType Directory -Force 'C:\Tools\Sysinternals' | Out-Null
+          Copy-Item -Recurse -Force (Join-Path $stage '*') 'C:\Tools\Sysinternals'
+          Remove-Item -Recurse -Force $stage, $zip
+    - resource: PSDscResources/Environment
+      id: sysinternals-path
+      dependsOn: [sysinternals]
+      directives:
+        description: Sysinternals on the machine PATH
+        securityContext: elevated
+      settings:
+        Name: Path
+        Value: C:\Tools\Sysinternals
+        Path: true
+        Ensure: Present
+        Target: [Machine]
     # --- agent-facing tools (pinned) ----------------------------------------------------------
     - resource: PSDscResources/Script
       id: frida
@@ -98,8 +128,9 @@ properties:
         SetScript: |
           $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
           if (-not $uv) { $uv = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe' }
-          & $uv tool install --force 'frida-tools==14.13.2' --with 'frida==17.32.1'
-          if ($LASTEXITCODE -ne 0) { throw "uv tool install frida-tools failed ($LASTEXITCODE)" }
+          # uv reports progress on stderr, which the DSC host would record as errors
+          $out = & $uv tool install --force 'frida-tools==14.13.2' --with 'frida==17.32.1' 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "uv tool install frida-tools failed ($LASTEXITCODE): $out" }
     - resource: PSDscResources/Environment
       id: no-telemetry
       directives:
@@ -130,8 +161,9 @@ properties:
         SetScript: |
           $uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
           if (-not $uv) { $uv = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\uv.exe' }
-          & $uv tool install --force --python 3.14 'windows-mcp==0.9.1'
-          if ($LASTEXITCODE -ne 0) { throw "uv tool install windows-mcp failed ($LASTEXITCODE)" }
+          # uv reports progress on stderr, which the DSC host would record as errors
+          $out = & $uv tool install --force --python 3.14 'windows-mcp==0.9.1' 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "uv tool install windows-mcp failed ($LASTEXITCODE): $out" }
           $wm = Join-Path $env:USERPROFILE '.local\bin\windows-mcp.exe'
-          & $wm install --transport streamable-http --host 127.0.0.1 --port 8000
-          if ($LASTEXITCODE -ne 0) { throw "windows-mcp install failed ($LASTEXITCODE)" }
+          $out = & $wm install --transport streamable-http --host 127.0.0.1 --port 8000 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "windows-mcp install failed ($LASTEXITCODE): $out" }

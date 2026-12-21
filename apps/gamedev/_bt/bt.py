@@ -22,19 +22,41 @@ HOST = os.environ.get("BT_HOST", "babylon")
 MACS = os.environ.get("BT_MACS", "").split()
 WINGET_CONFIG = os.environ.get("BT_WINGET_CONFIG", "")
 REMOTE_DIR = "C:/dev/bt"
+# Babylon's sshd runs remote commands through its DefaultShell (PowerShell 7 once provisioned),
+# which reports any failure of a native command as exit code 1; pass the real code through.
+# Set BT_REMOTE_SHELL=cmd to bootstrap a machine whose DefaultShell is still cmd.exe.
+REMOTE_SHELL = os.environ.get("BT_REMOTE_SHELL", "pwsh")
 
 # Babylon's OpenSSH 9.5 has no post-quantum key exchange; the warning is known and noisy.
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "WarnWeakCrypto=no"]
 
-# Windows PowerShell serializes its error stream as CLIXML when stderr isn't a console. Run the
-# script in a block, merge errors into the pipeline and print them as plain text on stderr;
-# `exit N` inside the block still sets the process exit code.
+# Windows PowerShell serializes its error stream as CLIXML when stderr isn't a console. The
+# script is written to a temp .ps1 (a script file's `exit N` reaches the caller as $LASTEXITCODE,
+# a script block's does not), syntax-checked first (exit 254 with plain messages if it doesn't
+# parse), then run with errors merged into the pipeline and printed as plain text on stderr.
 PS_WRAPPER = """$ProgressPreference = 'SilentlyContinue'
-& {{
-{script}
-}} 2>&1 | ForEach-Object {{
-  if ($_ -is [System.Management.Automation.ErrorRecord]) {{ [Console]::Error.WriteLine($_.ToString()) }}
-  else {{ $_ }}
+$__f = Join-Path $env:TEMP ('bt-' + [guid]::NewGuid() + '.ps1')
+$__src = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script_b64}'))
+[IO.File]::WriteAllText($__f, $__src, (New-Object Text.UTF8Encoding $true))
+$__errs = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($__f, [ref]$null, [ref]$__errs)
+if ($__errs) {{
+  $__errs | ForEach-Object {{ [Console]::Error.WriteLine("line $($_.Extent.StartLineNumber): $($_.Message)") }}
+  Remove-Item $__f
+  exit 254
+}}
+$global:LASTEXITCODE = 0
+try {{
+  & $__f 2>&1 | ForEach-Object {{
+    if ($_ -is [System.Management.Automation.ErrorRecord]) {{ [Console]::Error.WriteLine($_.ToString()) }}
+    else {{ $_ }}
+  }}
+}} catch {{
+  # a terminating error (throw, -ErrorAction Stop) ends the script with exit code 1
+  [Console]::Error.WriteLine($_.ToString())
+  $global:LASTEXITCODE = 1
+}} finally {{
+  Remove-Item $__f -ErrorAction SilentlyContinue
 }}
 exit $LASTEXITCODE
 """
@@ -52,17 +74,23 @@ def ssh(args, **kw):
 def run_ps(script, capture=False, timeout=None):
     """Run a PowerShell script on Babylon; returns CompletedProcess."""
     encoded = base64.b64encode(
-        PS_WRAPPER.format(script=script).encode("utf-16-le")
+        PS_WRAPPER.format(script_b64=base64.b64encode(script.encode()).decode()).encode(
+            "utf-16-le"
+        )
     ).decode()
     cmd = [
         "powershell.exe",
         "-NoProfile",
         "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
         "-OutputFormat",
         "Text",
         "-EncodedCommand",
         encoded,
     ]
+    if REMOTE_SHELL == "pwsh":
+        cmd += ["; exit $LASTEXITCODE"]
     return ssh(cmd, capture_output=capture, text=capture, timeout=timeout)
 
 
