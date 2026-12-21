@@ -34,7 +34,8 @@
 
     # Discord gets the shared screen through the portal, so it can't tell which app owns it and
     # feeds every app's audio (notifications included) into its share. Drop any link into its
-    # capture node that doesn't come from Moonlight, so the share only carries the stream.
+    # capture node that doesn't come from Moonlight, so the share only carries the stream. Only
+    # while Moonlight is in the share: sharing anything else keeps Discord's normal audio.
     discord-share-moonlight-only = pkgs.writeShellApplication {
       name = "discord-share-moonlight-only";
       runtimeInputs = [pkgs.pipewire pkgs.gawk];
@@ -42,7 +43,9 @@
         prune() {
           pw-link -l -I | awk '
             /^ *[0-9]+ [^ ]/ { inp = ($2 ~ /^discord_capture:input_/); next }
-            inp && $2 == "|<-" && $4 !~ /^Moonlight:/ { print $1 }
+            inp && $2 == "|<-" && $4 ~ /^Moonlight:/ { moonlight = 1 }
+            inp && $2 == "|<-" && $4 !~ /^Moonlight:/ { other[$1] = 1 }
+            END { if (moonlight) for (link in other) print link }
           ' | while read -r link; do pw-link -d "$link" || true; done
         }
 
