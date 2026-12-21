@@ -14,6 +14,9 @@
           "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCnnipZsVmz/mN8fsZVBpKFUjT+ilUOYKjxdnuUw2BjdjBkvVutYlgH+HgbA08P9UjIOAt+IRiYRNnTfTlj7jjsya6jthSunyT3GciuaBnn+XmcVJwKv61aIVc6d3mj/TCo9XqwdbKpMsqVOVBdW5KltC0poiq2dE3ESejEH+sGO9CRW5ms4vzX8b/Vj6mUcwoX9NBhebMUwD1HMn5l2kwUaT2pri1TZmskg1oenVfsODd5Ss019tETRskgbROGSqwvZJ3nXVJAuUx7JodDBGp5v8Qb/D4TjxkjnUfl8peQkGiWI7cEm64ljp525CiGgd2cF94RNx1qq74DqpYHkTAGqk822gFoKPm68OiIuPXvTn7seHtr9bA7uID0zV+gS8gVWkGicdssKgc6euuXAwNeDJLeRvr+PG72QxV7/MNDjXvj6ZbSPuIg+eA8KBCjVPEmcWypEYuv5gImgfm5YSZ+dvEo60NAR6eLWll4UjzU6h6s+TWYf5NHFEgupB9DnfE= kyle@Pegasus"
           # self-identifiable key
           "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIER+H2VfcVnxFNA7nZ1xZoPKp93LPnWvrnGVZ3Bux4FZ"
+          # caprica-agents: YubiKey-backed, usable without touch while plugged in, only from caprica
+          # (LAN, Tailscale, itself); see apps/yubikey/ssh-agent-key.nix
+          ''no-touch-required,from="192.168.1.103,100.92.110.75,127.0.0.1,::1" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIFgff2+TIuzR2pj286K4lXRq2N4lPjituYiASCFiGmymAAAABHNzaDo= caprica-agents''
         ];
         hashedPassword = null; # TODO: sops?
       };
