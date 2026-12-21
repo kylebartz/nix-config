@@ -28,10 +28,10 @@ it is installed, its saves, logs and crash reports, the plugin loader it uses (p
   are backed up first; `--no-backup` to skip) and waits for the process; stop kills it.
 - `bt dev <id> [-f]`: the inner loop. Builds the mod in its repo and deploys the stage. If the
   game is running and only files it hasn't locked changed (the mod DLL), they are copied in and
-  the mod-hot-reload host reloads the mod; the game keeps running. Otherwise (the host or loader
+  the hot-reload host reloads the mod; the game keeps running. Otherwise (the host or loader
   changed, files were removed, the game isn't running) it stops, deploys and starts the game.
   `--restart` always restarts; `--no-build` redeploys as is; `-f` then follows the mod's log.
-- `bt mod <id> status|reload|load|unload|log [n]`: talk to the mod-hot-reload host in the
+- `bt mod <id> status|reload|load|unload|log [n]`: talk to the hot-reload host in the
   running game (port `devhostPort`, default 27050). Fails at once if nothing listens.
 - `bt logs <id> [name] [-n N] [-f]`: tail a log named in the profile (`game`, `host`, `loader`).
 - `bt deploy <id> [stage]` / `bt undeploy <id>`: put a stage directory (a mirror of the game

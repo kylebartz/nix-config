@@ -464,7 +464,7 @@ def cmd_saves(a):
 # deployed.json records what is in place: each file's sha256 and the folders deploy created.
 #
 # With the game stopped, a deploy replaces everything. With it running, only changed files are
-# copied, and only if none of them is locked: the mod-hot-reload host loads a copy of the mod, so
+# copied, and only if none of them is locked: the hot-reload host loads a copy of the mod, so
 # the mod DLL can be overwritten (the host notices and reloads it), but the loader and the host
 # themselves are mapped into the game.
 
@@ -780,13 +780,13 @@ def cmd_dev(a):
     return 0
 
 
-# --- the mod-hot-reload host ---------------------------------------------------------------------
+# --- the hot-reload host ---------------------------------------------------------------------
 
 
 def host_command(g, line, port=None):
-    """Send one command to the mod-hot-reload host in the game; returns its reply."""
+    """Send one command to the hot-reload host in the game; returns its reply."""
     port = port or g.get("devhostPort", 27050)
-    with tunnel(port, "the mod-hot-reload host") as local:
+    with tunnel(port, "the hot-reload host") as local:
         try:
             with socket.create_connection(("127.0.0.1", local), timeout=10) as sock:
                 sock.sendall(line.encode() + b"\n")
@@ -800,7 +800,7 @@ def host_command(g, line, port=None):
         # ssh accepts the local connection and closes it when nothing listens on Babylon
         die(
             f"nothing answered on {HOST}'s 127.0.0.1:{port}: is {g['name']} running with the "
-            "mod-hot-reload host deployed?"
+            "hot-reload host deployed?"
         )
     return reply
 
@@ -992,9 +992,7 @@ def main():
     s.add_argument("args", nargs="*", help="extra launch arguments for the game")
     s.set_defaults(fn=cmd_dev)
 
-    s = sub.add_parser(
-        "mod", help="talk to the mod-hot-reload host in the running game"
-    )
+    s = sub.add_parser("mod", help="talk to the hot-reload host in the running game")
     s.add_argument("game", choices=game_ids)
     s.add_argument("command", choices=["status", "reload", "load", "unload", "log"])
     s.add_argument(

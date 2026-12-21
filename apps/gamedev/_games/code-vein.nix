@@ -22,7 +22,7 @@
     };
     crashDumps = true; # UAL writes crash reports only if its CrashDumps folder exists
   };
-  # what the loader, the mod-hot-reload host and the mod write next to themselves while running;
+  # what the loader, the hot-reload host and the mod write next to themselves while running;
   # `bt undeploy` removes these too
   runtimeFiles = [
     "CodeVein/Binaries/Win64/winmm.log"
@@ -31,10 +31,10 @@
   ];
   logs = {
     game = "%LOCALAPPDATA%/CodeVein/Saved/Logs/CodeVein.log";
-    host = "CodeVein/Binaries/Win64/scripts/mhr-host.log"; # mod-hot-reload host, and the mod's own lines
+    host = "CodeVein/Binaries/Win64/scripts/mhr-host.log"; # hot-reload host, and the mod's own lines
     loader = "CodeVein/Binaries/Win64/winmm.log";
   };
-  devhostPort = 27050; # mod-hot-reload host commands (`bt mod`)
+  devhostPort = 27050; # hot-reload host commands (`bt mod`)
   # `bt dev code-vein`: build and stage the mod on caprica, then deploy the stage into installDir
   repo = "~/Code/code-vein-ap";
   build = "nix develop --command cmake --workflow --preset cross";
