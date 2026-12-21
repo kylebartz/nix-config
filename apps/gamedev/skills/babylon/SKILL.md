@@ -21,15 +21,32 @@ static analysis stay on caprica; Babylon is only the target. Drive it with `bt` 
 ## Games
 
 Each game has a profile (`bt games`; defined in nix-config `apps/gamedev/_games/<id>.nix`): where
-it is installed, its saves and logs, and its mod project's repo, build command and stage.
+it is installed, its saves, logs and crash reports, the plugin loader it uses (pinned in
+`_bt/package.nix`), and its mod project's repo, build command and stage.
 
 - `bt game <id> start|stop|status`: start launches through Steam in the desktop session (saves
   are backed up first; `--no-backup` to skip) and waits for the process; stop kills it.
-- `bt dev <id> [-f]`: the inner loop. Builds the mod in its repo, stops the game, deploys the
-  stage, starts the game; `-f` then follows the mod's log. `--no-build` to redeploy as is.
-- `bt logs <id> [game|mod] [-n N] [-f]`: tail a log named in the profile.
-- `bt deploy <id> [stage]` / `bt undeploy <id>`: copy a stage directory (a mirror of the game
-  folder) into the game; files it replaces are restored by undeploy. The game must be stopped.
+- `bt dev <id> [-f]`: the inner loop. Builds the mod in its repo and deploys the stage. If the
+  game is running and only files it hasn't locked changed (the mod DLL), they are copied in and
+  the mod-hot-reload host reloads the mod; the game keeps running. Otherwise (the host or loader
+  changed, files were removed, the game isn't running) it stops, deploys and starts the game.
+  `--restart` always restarts; `--no-build` redeploys as is; `-f` then follows the mod's log.
+- `bt mod <id> status|reload|load|unload|log [n]`: talk to the mod-hot-reload host in the
+  running game (port `devhostPort`, default 27050). Fails at once if nothing listens.
+- `bt logs <id> [name] [-n N] [-f]`: tail a log named in the profile (`game`, `host`, `loader`).
+- `bt deploy <id> [stage]` / `bt undeploy <id>`: put a stage directory (a mirror of the game
+  folder) plus the profile's loader and its `scripts/global.ini` into the game; `--no-stage`
+  deploys only the loader. Files it replaces are restored by undeploy. With the game running,
+  deploy copies only changed, unlocked files, or exits 3 if the game must stop first. Undeploy
+  also removes snippets, the profile's `runtimeFiles` (loader/host logs, crash dumps) and the
+  folders deploy created; nothing else.
+- `bt snippet <id> <file.cxx> [--remove]`: drop an Ultimate ASI Loader C++ snippet into the
+  loader's `scripts/`. UAL compiles and (re)loads it within seconds in the running game; a
+  snippet that throws in `Init` is unloaded with a log line, but after that UAL stopped picking
+  up snippet changes until the game restarted. Good for quick experiments; real mod code goes
+  in the mod.
+- `bt crash <id>`: the newest crash report: UAL's `CrashDumps/*.log` (readable: module offsets,
+  snippet line, stack) or UE's crash folder plus the game log's `LogWindows: Error` lines.
 - `bt saves <id> list|backup [label]|restore <name>`: backups live in `C:\dev\bt\<id>\saves`;
   restore first backs up the current saves as `pre-restore`.
 

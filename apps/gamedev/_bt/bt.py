@@ -13,6 +13,8 @@ Configuration comes from the wrapper's environment (see package.nix):
 
 import argparse
 import base64
+import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -213,6 +215,32 @@ def wait_for_port(port, proc, timeout=10):
     return False
 
 
+@contextlib.contextmanager
+def tunnel(remote_port, what):
+    """Forward a free local port to 127.0.0.1:<remote_port> on Babylon for the with-block; yields
+    the local port."""
+    port = free_port()
+    proc = subprocess.Popen(
+        [
+            "ssh",
+            *SSH_OPTS,
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-L",
+            f"127.0.0.1:{port}:127.0.0.1:{remote_port}",
+            HOST,
+        ],
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        if not wait_for_port(port, proc):
+            die(f"could not tunnel to {what} on {HOST}")
+        yield port
+    finally:
+        proc.terminate()
+
+
 def cmd_mcp(a):
     """stdio MCP server bridged to a server on Babylon. Fails fast (never wakes Babylon), so a
     harness starting it while Babylon sleeps just reports the server as unavailable."""
@@ -221,32 +249,22 @@ def cmd_mcp(a):
         die(
             f"{HOST} is not reachable (asleep?); run `bt wake --wait`, then reconnect the server"
         )
-    port = free_port()
-    tunnel = subprocess.Popen(
-        [
-            "ssh",
-            *SSH_OPTS,
-            "-N",
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-L",
-            f"127.0.0.1:{port}:127.0.0.1:{server['port']}",
-            HOST,
-        ],
-        stdin=subprocess.DEVNULL,
-    )
     try:
-        if not wait_for_port(port, tunnel):
-            die(f"could not tunnel to {a.name} on {HOST}")
-        url = f"http://127.0.0.1:{port}{server['path']}"
-        # stdin/stdout are the harness's MCP stream; mcp-proxy logs to stderr
-        return subprocess.run(
-            [MCP_PROXY, "--transport", "streamablehttp", "--log-level", "WARNING", url]
-        ).returncode
+        with tunnel(server["port"], a.name) as port:
+            url = f"http://127.0.0.1:{port}{server['path']}"
+            # stdin/stdout are the harness's MCP stream; mcp-proxy logs to stderr
+            return subprocess.run(
+                [
+                    MCP_PROXY,
+                    "--transport",
+                    "streamablehttp",
+                    "--log-level",
+                    "WARNING",
+                    url,
+                ]
+            ).returncode
     except KeyboardInterrupt:
         return 130
-    finally:
-        tunnel.terminate()
 
 
 def cmd_push(a):
@@ -295,6 +313,7 @@ function NotRunning {{
   if (GameProc) {{ throw "$($G.name) is running; stop it first: bt game $($G.id) stop" }}
 }}
 function BackupSaves([string]$label) {{
+  if (-not $G.saves) {{ return }}
   $src = GamePath $G.saves
   if (-not (Test-Path $src)) {{ "no saves at $src"; return }}
   $name = (Get-Date -Format 'yyyyMMdd-HHmmss') + $(if ($label) {{ "-$label" }})
@@ -339,7 +358,10 @@ $m = Join-Path $Work 'deployed.json'
   running = [bool]$p
   pid = if ($p) { $p.Id } else { $null }
   session = if ($p) { $p.SessionId } else { $null }
-  deployed = if (Test-Path $m) { $d = Get-Content $m -Raw | ConvertFrom-Json; $d -join ', ' } else { '' }
+  deployed = if (Test-Path $m) {
+    $d = Get-Content $m -Raw | ConvertFrom-Json
+    if ($d.files) { $d.files.PSObject.Properties.Name -join ', ' } else { $d -join ', ' }
+  } else { '' }
   lastSaveBackup = (Get-ChildItem (Join-Path $Work 'saves') -Directory -ErrorAction SilentlyContinue |
     Sort-Object Name | Select-Object -Last 1).Name
 } | Format-List
@@ -436,32 +458,101 @@ def cmd_saves(a):
     return run_game_ps(g, script).returncode
 
 
-# Deploying puts every file of a local stage directory (a mirror of the game folder, as the mod
-# project's install step lays it out) into the game folder. Files it replaces are kept under
-# originals\ and put back by undeploy; deployed.json lists what is in place.
-UNDEPLOY_PS = r"""
+# Deploying puts every file of a deployment into the game folder: the mod's stage directory (a
+# mirror of the game folder, as the mod project's install step lays it out), plus the profile's
+# loader and its settings. Files it replaces are kept under originals\ and put back by undeploy.
+# deployed.json records what is in place: each file's sha256 and the folders deploy created.
+#
+# With the game stopped, a deploy replaces everything. With it running, only changed files are
+# copied, and only if none of them is locked: the mod-hot-reload host loads a copy of the mod, so
+# the mod DLL can be overwritten (the host notices and reloads it), but the loader and the host
+# themselves are mapped into the game.
+
+NEEDS_RESTART = 3  # exit code: the change can't be applied to the running game
+
+MANIFEST_PS = r"""
 $manifest = Join-Path $Work 'deployed.json'
 $orig = Join-Path $Work 'originals'
-if (Test-Path $manifest) {
-  # Windows PowerShell passes a JSON array down a pipeline as one object; a variable unrolls it
-  $deployed = Get-Content $manifest -Raw | ConvertFrom-Json
-  foreach ($rel in $deployed) {
-    $t = GamePath $rel
-    Remove-Item $t -Force -ErrorAction SilentlyContinue
-    $o = Join-Path $orig $rel
-    if (Test-Path $o) { Move-Item $o $t -Force; "  restored $rel" } else { "  removed $rel" }
+# Windows PowerShell passes JSON arrays down a pipeline as one object; variables unroll them
+function ReadManifest {
+  if (-not (Test-Path $manifest)) { return [pscustomobject]@{ files = [pscustomobject]@{}; dirs = @() } }
+  $m = Get-Content $manifest -Raw | ConvertFrom-Json
+  if ($m -is [array] -or $m -is [string]) {
+    # the first manifest format: a list of paths, no hashes
+    $files = [pscustomobject]@{}
+    foreach ($rel in $m) { $files | Add-Member -NotePropertyName $rel -NotePropertyValue '' }
+    return [pscustomobject]@{ files = $files; dirs = @() }
   }
-  Remove-Item $manifest
+  if (-not $m.dirs) { $m | Add-Member -NotePropertyName dirs -NotePropertyValue @() -Force }
+  $m
+}
+function WriteManifest($files, $dirs) {
+  [pscustomobject]@{ files = $files; dirs = @($dirs | Where-Object { $_ }) } | ConvertTo-Json -Depth 4 | Set-Content $manifest
+}
+# creates a folder and any missing parents, recording each one it created in $script:created
+function EnsureDir([string]$dir) {
+  $missing = @()
+  $p = $dir
+  while ($p -and -not (Test-Path $p)) { $missing = ,$p + $missing; $p = Split-Path $p }
+  foreach ($d in $missing) {
+    New-Item -ItemType Directory $d | Out-Null
+    $script:created += $d
+  }
+}
+function ExpandStage {
+  $stage = Join-Path $Work 'stage'
+  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+  Expand-Archive (Join-Path $Work 'stage.zip') $stage
+  Remove-Item (Join-Path $Work 'stage.zip')
+  (Resolve-Path $stage).Path
+}
+# the deployment's new manifest entries, sent by bt
+$New = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($NewFilesB64)) | ConvertFrom-Json
+"""
+
+# removes what the last deploy put in place, restoring the files it replaced
+UNDEPLOY_FILES_PS = r"""
+$m = ReadManifest
+foreach ($rel in $m.files.PSObject.Properties.Name) {
+  $t = GamePath $rel
+  Remove-Item $t -Force -ErrorAction SilentlyContinue
+  $o = Join-Path $orig $rel
+  if (Test-Path $o) { Move-Item $o $t -Force; "  restored $rel" } else { "  removed $rel" }
+}
+Remove-Item $manifest -ErrorAction SilentlyContinue
+"""
+
+# folders deploy created, deepest first, once they are empty
+REMOVE_DIRS_PS = r"""
+foreach ($d in @($m.dirs) | Sort-Object Length -Descending) {
+  if ((Test-Path $d) -and -not (Get-ChildItem $d -Force)) { Remove-Item $d; "  removed folder $d" }
 }
 """
 
-DEPLOY_PS = r"""
-$stage = Join-Path $Work 'stage'
-Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-Expand-Archive (Join-Path $Work 'stage.zip') $stage
-Remove-Item (Join-Path $Work 'stage.zip')
-$stage = (Resolve-Path $stage).Path
-$rels = @()
+# the snippets `bt snippet` added, and what the loader, host and mod wrote while running
+CLEAN_RUNTIME_PS = r"""
+$snippets = Join-Path $Work 'snippets.json'
+if (Test-Path $snippets) {
+  $list = Get-Content $snippets -Raw | ConvertFrom-Json
+  foreach ($rel in $list) { Remove-Item (GamePath $rel) -Force -ErrorAction SilentlyContinue; "  removed snippet $rel" }
+  Remove-Item $snippets
+}
+foreach ($pattern in @($G.runtimeFiles)) {
+  if (-not $pattern) { continue }
+  foreach ($item in Get-Item -Path (GamePath $pattern) -Force -ErrorAction SilentlyContinue) {
+    Remove-Item $item.FullName -Recurse -Force
+    "  removed $($item.FullName.Substring($G.installDir.Length + 1))"
+  }
+}
+"""
+
+FULL_DEPLOY_PS = r"""
+$m = ReadManifest
+# keep the record of folders an earlier deploy created (runtime files may keep them non-empty)
+$script:created = @(@($m.dirs) | Where-Object { $_ -and (Test-Path $_) })
+UNDEPLOY_FILES
+$stage = ExpandStage
+$files = [pscustomobject]@{}
 foreach ($file in Get-ChildItem $stage -Recurse -File) {
   $rel = $file.FullName.Substring($stage.Length + 1)
   $t = GamePath $rel
@@ -470,27 +561,161 @@ foreach ($file in Get-ChildItem $stage -Recurse -File) {
     New-Item -ItemType Directory -Force (Split-Path $o) | Out-Null
     Move-Item $t $o -Force
   }
-  New-Item -ItemType Directory -Force (Split-Path $t) | Out-Null
+  EnsureDir (Split-Path $t)
   Copy-Item $file.FullName $t
-  $rels += $rel
+  $files | Add-Member -NotePropertyName $rel -NotePropertyValue $New.$rel
   "  deployed $rel"
 }
-ConvertTo-Json -InputObject $rels | Set-Content $manifest
+foreach ($rel in @($ExtraDirs)) { if ($rel) { EnsureDir (GamePath $rel) } }
+WriteManifest $files ($script:created | Select-Object -Unique)
+"""
+
+LIVE_DEPLOY_PS = r"""
+$m = ReadManifest
+$script:created = @(@($m.dirs) | Where-Object { $_ })
+$changed = @($New.PSObject.Properties.Name | Where-Object { $m.files.$_ -ne $New.$_ })
+# a file the game has loaded (the loader, the host) can't be overwritten: check all first
+$locked = @()
+foreach ($rel in $changed) {
+  $t = GamePath $rel
+  if (-not (Test-Path $t)) { continue }
+  try { ([IO.File]::Open($t, 'Open', 'ReadWrite', 'None')).Close() } catch { $locked += $rel }
+}
+if ($locked) {
+  "in use by the running game: $($locked -join ', ')"
+  exit NEEDS_RESTART
+}
+$stage = ExpandStage
+foreach ($rel in $changed) {
+  $t = GamePath $rel
+  if ((Test-Path $t) -and -not ($m.files.PSObject.Properties.Name -contains $rel)) {
+    # a game file this deploy replaces for the first time
+    $o = Join-Path $orig $rel
+    New-Item -ItemType Directory -Force (Split-Path $o) | Out-Null
+    Move-Item $t $o -Force
+  }
+  EnsureDir (Split-Path $t)
+  Copy-Item (Join-Path $stage $rel) $t -Force
+  "  updated $rel"
+}
+WriteManifest $New ($script:created | Select-Object -Unique)
 """
 
 
-def deploy(g, stage):
-    if not os.path.isdir(stage):
-        die(f"no stage directory at {stage} (build the mod first)")
+def win_rel(path):
+    return path.replace("/", "\\")
+
+
+def collect_deployment(g, stage, tmp):
+    """{relative path (backslashes): local file} for everything a deploy puts in place."""
+    files = {}
+    if stage:
+        if not os.path.isdir(stage):
+            die(f"no stage directory at {stage} (build the mod first)")
+        for root, _, names in os.walk(stage):
+            for name in names:
+                path = os.path.join(root, name)
+                files[win_rel(os.path.relpath(path, stage))] = path
+    loader = g.get("loader")
+    if loader:
+        target = win_rel(loader["installAs"])
+        files[target] = loader["file"]
+        settings = loader.get("settings") or {}
+        if settings:
+            ini = os.path.join(tmp, "global.ini")
+            with open(ini, "w", newline="\r\n") as f:
+                f.write("[GlobalSets]\n")
+                for key, value in sorted(settings.items()):
+                    f.write(f"{key}={value}\n")
+            files[loader_dir(g) + "\\scripts\\global.ini"] = ini
+    return files
+
+
+def loader_dir(g):
+    return win_rel(os.path.dirname(g["loader"]["installAs"]))
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def remote_state(g):
+    """(is the game running, the deployed files' hashes or None if nothing is deployed)"""
+    script = (
+        "if (GameProc) { 'running' } else { 'stopped' }\n"
+        "$m = Join-Path $Work 'deployed.json'\n"
+        "if (Test-Path $m) { Get-Content $m -Raw }\n"
+    )
+    r = run_game_ps(g, script, capture=True, timeout=60)
+    if r.returncode != 0:
+        die(f"reading {g['name']}'s state on {HOST} failed: {r.stderr.strip()}")
+    first, _, rest = r.stdout.partition("\n")
+    running = first.strip() == "running"
+    if not rest.strip():
+        return running, None
+    manifest = json.loads(rest)
+    if isinstance(manifest, list):  # the first format: no hashes
+        return running, {rel: "" for rel in manifest}
+    return running, manifest.get("files") or {}
+
+
+def deploy_ps(g, script, new_files, extra=""):
+    pre = (
+        f"$NewFilesB64 = {ps_str(base64.b64encode(json.dumps(new_files).encode()).decode())}\n"
+        + extra
+    )
+    body = MANIFEST_PS + script.replace("UNDEPLOY_FILES", UNDEPLOY_FILES_PS).replace(
+        "NEEDS_RESTART", str(NEEDS_RESTART)
+    )
+    return run_game_ps(g, pre + body).returncode
+
+
+def push_zip(g, files, rels):
     with tempfile.TemporaryDirectory() as tmp:
         archive = os.path.join(tmp, "stage.zip")
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
-            for root, _, files in os.walk(stage):
-                for f in files:
-                    path = os.path.join(root, f)
-                    z.write(path, os.path.relpath(path, stage))
+        with zipfile.ZipFile(
+            # files from the Nix store are dated 1970, before zip's epoch
+            archive,
+            "w",
+            zipfile.ZIP_DEFLATED,
+            strict_timestamps=False,
+        ) as z:
+            for rel in rels:
+                z.write(files[rel], rel.replace("\\", "/"))
         push(archive, f"{REMOTE_DIR}/{g['id']}/stage.zip")
-    return run_game_ps(g, "NotRunning\n" + UNDEPLOY_PS + DEPLOY_PS).returncode
+
+
+def deploy(g, stage):
+    """Deploy; returns (exit code, whether the game was running). The code is NEEDS_RESTART when
+    the change can't go into the running game."""
+    with tempfile.TemporaryDirectory() as tmp:
+        files = collect_deployment(g, stage, tmp)
+        hashes = {rel: sha256(path) for rel, path in files.items()}
+        running, deployed = remote_state(g)
+        if not running:
+            push_zip(g, files, sorted(files))
+            extra_dirs = []
+            if g.get("loader", {}).get("crashDumps"):
+                extra_dirs.append(loader_dir(g) + "\\CrashDumps")
+            extra = "$ExtraDirs = @(" + ", ".join(ps_str(d) for d in extra_dirs) + ")\n"
+            return deploy_ps(g, FULL_DEPLOY_PS, hashes, extra), False
+        if deployed is None:
+            print("nothing deployed yet: the first deploy needs the game stopped")
+            return NEEDS_RESTART, True
+        removed = sorted(set(deployed) - set(hashes))
+        if removed:
+            print(f"removing files needs the game stopped: {', '.join(removed)}")
+            return NEEDS_RESTART, True
+        changed = sorted(rel for rel in hashes if deployed.get(rel) != hashes[rel])
+        if not changed:
+            print("nothing changed")
+            return 0, True
+        push_zip(g, files, changed)
+        return deploy_ps(g, LIVE_DEPLOY_PS, hashes), True
 
 
 def repo_path(g, rel=""):
@@ -499,35 +724,172 @@ def repo_path(g, rel=""):
 
 def cmd_deploy(a):
     g = game(a.game)
-    return deploy(g, a.stage or repo_path(g, g["stage"]))
+    stage = None if a.no_stage else a.stage or repo_path(g, g["stage"])
+    rc, _ = deploy(g, stage)
+    if rc == NEEDS_RESTART:
+        print(
+            f"bt: stop the game first (bt game {g['id']} stop), or use bt dev {g['id']}",
+            file=sys.stderr,
+        )
+    return rc
 
 
 def cmd_undeploy(a):
     g = game(a.game)
-    return run_game_ps(g, "NotRunning\n" + UNDEPLOY_PS).returncode
+    script = (
+        "NotRunning\n"
+        + UNDEPLOY_FILES_PS
+        + CLEAN_RUNTIME_PS
+        + REMOVE_DIRS_PS
+        + "Remove-Item (Join-Path $Work 'stage') -Recurse -Force -ErrorAction SilentlyContinue\n"
+    )
+    return deploy_ps(g, script, {})
 
 
 def cmd_dev(a):
-    """The inner loop: build and stage on caprica, stop the game, deploy, start it again."""
+    """The inner loop: build and stage on caprica, then put the result into the game. A running
+    game keeps running when only reloadable files changed (the host reloads the mod itself);
+    otherwise it is stopped, deployed to and started again."""
     g = game(a.game)
     if not a.no_build:
         print(f"bt: building: {g['build']}", file=sys.stderr)
         r = subprocess.run(["bash", "-c", g["build"]], cwd=repo_path(g))
         if r.returncode != 0:
             die("build failed", r.returncode)
-    launch_args = " ".join(a.args)
-    for step in (
-        lambda: game_ctl(g, "stop"),
-        lambda: deploy(g, repo_path(g, g["stage"])),
-        lambda: game_ctl(g, "start", launch_args=launch_args),
-    ):
-        rc = step()
-        if rc != 0:
-            return rc
+    stage = repo_path(g, g["stage"])
+    launch = " ".join(a.args)
+    rc, running = (NEEDS_RESTART, True) if a.restart else deploy(g, stage)
+    if rc == 0 and running:
+        print(
+            f"deployed into the running game; the host reloads the mod (bt mod {g['id']} status)"
+        )
+    elif rc == 0:
+        rc = game_ctl(g, "start", launch_args=launch)
+    elif rc == NEEDS_RESTART:
+        print("bt: restarting the game", file=sys.stderr)
+        rc = game_ctl(g, "stop")
+        if rc == 0:
+            rc, _ = deploy(g, stage)
+        if rc == 0:
+            rc = game_ctl(g, "start", launch_args=launch)
+    if rc != 0:
+        return rc
     if a.follow:
         a.name, a.lines = g.get("devLog", "game"), 50
         return cmd_logs(a)
     return 0
+
+
+# --- the mod-hot-reload host ---------------------------------------------------------------------
+
+
+def host_command(g, line, port=None):
+    """Send one command to the mod-hot-reload host in the game; returns its reply."""
+    port = port or g.get("devhostPort", 27050)
+    with tunnel(port, "the mod-hot-reload host") as local:
+        try:
+            with socket.create_connection(("127.0.0.1", local), timeout=10) as sock:
+                sock.sendall(line.encode() + b"\n")
+                chunks = []
+                while chunk := sock.recv(65536):
+                    chunks.append(chunk)
+        except OSError:
+            chunks = []
+    reply = b"".join(chunks).decode(errors="replace")
+    if not reply:
+        # ssh accepts the local connection and closes it when nothing listens on Babylon
+        die(
+            f"nothing answered on {HOST}'s 127.0.0.1:{port}: is {g['name']} running with the "
+            "mod-hot-reload host deployed?"
+        )
+    return reply
+
+
+def cmd_mod(a):
+    g = game(a.game)
+    line = a.command + (f" {a.lines}" if a.command == "log" else "")
+    reply = host_command(g, line, a.port)
+    if a.command == "status":
+        try:
+            print(json.dumps(json.loads(reply), indent=2))
+            return 0
+        except ValueError:
+            pass
+    print(reply, end="" if reply.endswith("\n") else "\n")
+    return 1 if reply.startswith("error:") else 0
+
+
+# --- UAL C++ snippets --------------------------------------------------------------------------
+
+SNIPPET_PS = r"""
+$snippets = Join-Path $Work 'snippets.json'
+# plain string arrays: Windows PowerShell serializes the arrays @() makes with extra properties
+[string[]]$list = @()
+if (Test-Path $snippets) { $read = Get-Content $snippets -Raw | ConvertFrom-Json; [string[]]$list = $read }
+if ($Remove) {
+  Remove-Item (GamePath $Rel) -Force -ErrorAction SilentlyContinue
+  [string[]]$list = $list | Where-Object { $_ -ne $Rel }
+  "removed $Rel"
+} else {
+  if ($list -notcontains $Rel) { $list += $Rel }
+  "copied to $Rel (UAL reloads it within seconds when CxxHotReload is on)"
+}
+ConvertTo-Json -InputObject ([string[]]$list) | Set-Content $snippets
+"""
+
+
+def cmd_snippet(a):
+    g = game(a.game)
+    if not g.get("loader"):
+        die(f"{g['name']} has no loader in its profile")
+    name = os.path.basename(a.file)
+    if not name.endswith(".cxx"):
+        die("UAL snippets are .cxx files")
+    rel = loader_dir(g) + "\\scripts\\" + name
+    if not a.remove:
+        if not os.path.isfile(a.file):
+            die(f"no such file: {a.file}")
+        push(a.file, g["installDir"] + "/" + rel.replace("\\", "/"))
+    pre = f"$Rel = {ps_str(rel)}\n$Remove = ${str(a.remove).lower()}\n"
+    return run_game_ps(g, pre + SNIPPET_PS).returncode
+
+
+# --- crashes -----------------------------------------------------------------------------------
+
+CRASH_PS = r"""
+# UAL writes a report when its handler sees the crash first (with a CrashDumps folder, it did for
+# crashes on threads UE doesn't guard); UE's CrashReportClient writes one for its own threads.
+# Show whichever is newer.
+$ual = $null
+if ($G.loader) {
+  $dumps = GamePath ((Split-Path $G.loader.installAs) + '\CrashDumps')
+  $ual = Get-ChildItem $dumps -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+}
+$ue = $null
+if ($G.crashes) {
+  $ue = Get-ChildItem (GamePath $G.crashes) -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+}
+if ($ual -and (-not $ue -or $ual.LastWriteTime -ge $ue.LastWriteTime)) {
+  "UAL crash report: $($ual.FullName) ($($ual.LastWriteTime))"
+  Get-Content $ual.FullName -TotalCount $Lines
+  exit 0
+}
+if ($ue) {
+  "newest crash folder: $($ue.FullName) ($($ue.LastWriteTime))"
+  Get-ChildItem $ue.FullName | ForEach-Object { "  {0,10}  {1}" -f $_.Length, $_.Name }
+} else { "no crash reports" }
+if ($G.logs.game) {
+  $log = GamePath $G.logs.game
+  $errors = @(Get-Content $log -ErrorAction SilentlyContinue | Select-String 'LogWindows: Error')
+  if ($errors) { "--- crash lines from the last run's game log"; $errors | Select-Object -Last $Lines | ForEach-Object Line }
+  else { "no crash in the last run's game log" }
+}
+"""
+
+
+def cmd_crash(a):
+    g = game(a.game)
+    return run_game_ps(g, f"$Lines = {a.lines}\n" + CRASH_PS).returncode
 
 
 def main():
@@ -603,6 +965,9 @@ def main():
     )
     s.add_argument("game", choices=game_ids)
     s.add_argument("stage", nargs="?", help="default: the profile's repo/stage")
+    s.add_argument(
+        "--no-stage", action="store_true", help="deploy only the profile's loader"
+    )
     s.set_defaults(fn=cmd_deploy)
 
     s = sub.add_parser(
@@ -612,15 +977,46 @@ def main():
     s.set_defaults(fn=cmd_undeploy)
 
     s = sub.add_parser(
-        "dev", help="build the mod, stop the game, deploy, start it again"
+        "dev",
+        help="build the mod and put it into the game: live if only reloadable files "
+        "changed, else stop, deploy and start",
     )
     s.add_argument("game", choices=game_ids)
     s.add_argument("--no-build", action="store_true")
+    s.add_argument(
+        "--restart", action="store_true", help="always stop, deploy and start"
+    )
     s.add_argument(
         "-f", "--follow", action="store_true", help="then follow the profile's devLog"
     )
     s.add_argument("args", nargs="*", help="extra launch arguments for the game")
     s.set_defaults(fn=cmd_dev)
+
+    s = sub.add_parser(
+        "mod", help="talk to the mod-hot-reload host in the running game"
+    )
+    s.add_argument("game", choices=game_ids)
+    s.add_argument("command", choices=["status", "reload", "load", "unload", "log"])
+    s.add_argument(
+        "lines", nargs="?", type=int, default=50, help="for log: how many lines"
+    )
+    s.add_argument(
+        "--port", type=int, help="default: the profile's devhostPort (27050)"
+    )
+    s.set_defaults(fn=cmd_mod)
+
+    s = sub.add_parser(
+        "snippet", help="put a UAL .cxx snippet into the loader's scripts folder"
+    )
+    s.add_argument("game", choices=game_ids)
+    s.add_argument("file")
+    s.add_argument("--remove", action="store_true")
+    s.set_defaults(fn=cmd_snippet)
+
+    s = sub.add_parser("crash", help="show the newest crash report of a game")
+    s.add_argument("game", choices=game_ids)
+    s.add_argument("-n", "--lines", type=int, default=60)
+    s.set_defaults(fn=cmd_crash)
 
     a = p.parse_args()
     sys.exit(a.fn(a))

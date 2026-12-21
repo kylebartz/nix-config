@@ -8,13 +8,36 @@
   # process names `bt game stop` also ends (Steam counts them as the game still running)
   leftovers = ["CrashReportClient"];
   saves = "%LOCALAPPDATA%/CodeVein/Saved/SaveGames";
+  crashes = "%LOCALAPPDATA%/CodeVein/Saved/Crashes";
+  # Installed by `bt deploy` with the mod. The game imports winmm.dll by name, so UAL loads early
+  # under that name; as xinput1_3.dll it crashes the game (its export ordinals differ from the
+  # real DLL's, and the game looks XInput up by ordinal). Plugins load from scripts/ beside it.
+  loader = {
+    kind = "ual";
+    installAs = "CodeVein/Binaries/Win64/winmm.dll";
+    # written to scripts/global.ini; CxxHotReload reloads `bt snippet` files when they change
+    settings = {
+      CxxHotReload = 1;
+      DebugLog = 1;
+    };
+    crashDumps = true; # UAL writes crash reports only if its CrashDumps folder exists
+  };
+  # what the loader, the mod-hot-reload host and the mod write next to themselves while running;
+  # `bt undeploy` removes these too
+  runtimeFiles = [
+    "CodeVein/Binaries/Win64/winmm.log"
+    "CodeVein/Binaries/Win64/scripts/*.log"
+    "CodeVein/Binaries/Win64/CrashDumps"
+  ];
   logs = {
     game = "%LOCALAPPDATA%/CodeVein/Saved/Logs/CodeVein.log";
-    mod = "CodeVein/Binaries/Win64/code-vein-ap.log";
+    host = "CodeVein/Binaries/Win64/scripts/mhr-host.log"; # mod-hot-reload host, and the mod's own lines
+    loader = "CodeVein/Binaries/Win64/winmm.log";
   };
+  devhostPort = 27050; # mod-hot-reload host commands (`bt mod`)
   # `bt dev code-vein`: build and stage the mod on caprica, then deploy the stage into installDir
   repo = "~/Code/code-vein-ap";
   build = "nix develop --command cmake --workflow --preset cross";
   stage = "build/cross/stage";
-  devLog = "mod";
+  devLog = "host";
 }
