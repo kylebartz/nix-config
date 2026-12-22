@@ -89,6 +89,10 @@ def die(msg, code=1):
 
 
 def ssh(args, **kw):
+    # ssh forwards its stdin to the remote command unless told otherwise. Under `bt mcp` stdin is
+    # the harness's MCP stream: the reachability probe would swallow the client's `initialize`
+    # and mcp-proxy would wait for it until the harness gives up (30 s).
+    kw.setdefault("stdin", subprocess.DEVNULL)
     return subprocess.run(["ssh", *SSH_OPTS, HOST, *args], **kw)
 
 
