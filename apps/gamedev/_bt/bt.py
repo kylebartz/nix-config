@@ -14,6 +14,8 @@ Configuration comes from the wrapper's environment (see package.nix):
 import argparse
 import base64
 import contextlib
+import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -142,9 +144,175 @@ def push(local, remote):
         die(f"copying {local} to {remote} failed")
 
 
+# --- the Babylon lock --------------------------------------------------------------------------
+#
+# Babylon has one desktop and one game running at a time, so only one agent session drives it.
+# `bt game <id> start` and `bt dev` take the lock, `bt game <id> stop` releases it; the other
+# commands that change the game (deploy, undeploy, snippet, saves restore, mod reload/load/unload)
+# refuse while another session holds it. The lock lives on caprica, where every session runs bt,
+# in XDG_RUNTIME_DIR: a reboot, which ends every session, clears it.
+
+LOCK_DIR = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "bt"
+)
+LOCK_FILE = os.path.join(LOCK_DIR, f"{HOST}.lock.json")
+LOCK_HELD = 4  # exit code: another session holds the lock
+
+
+def pid_start(pid):
+    """A process's start time (clock ticks since boot), or None if it doesn't exist. With the
+    pid, it identifies the process even after the pid is reused."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            # field 22; the command name (field 2) may contain spaces, so split after it
+            return int(f.read().rpartition(")")[2].split()[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def me():
+    """Who is calling: an id stable across one agent session's bt calls, and a long-lived
+    process whose exit means the session is gone (if one is known)."""
+    for var in ("BT_SESSION", "ORCA_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID"):
+        if os.environ.get(var):
+            session = os.environ[var]
+            break
+    else:
+        # a person at a terminal: their shell
+        session = f"terminal-{os.getppid()}"
+    pid = os.environ.get("CLAUDE_PID") or (
+        str(os.getppid()) if session.startswith("terminal-") else None
+    )
+    owner = {
+        "session": session,
+        "agent": os.environ.get("AI_AGENT")
+        or ("terminal" if session.startswith("terminal-") else "agent"),
+        "cwd": os.getcwd(),
+    }
+    if pid and pid.isdigit() and pid_start(int(pid)) is not None:
+        owner["pid"] = int(pid)
+        owner["pidStart"] = pid_start(int(pid))
+    return owner
+
+
+@contextlib.contextmanager
+def locked():
+    """Serializes reading and writing the lock file between bt processes."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with open(LOCK_FILE + ".flock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def read_lock():
+    return read_json(LOCK_FILE)
+
+
+def write_lock(owner):
+    tmp = LOCK_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(owner, f)
+    os.replace(tmp, LOCK_FILE)
+
+
+def stale(owner):
+    """The owner's session is gone: its process exited. Without a known process, never."""
+    pid = owner.get("pid")
+    return pid is not None and pid_start(pid) != owner.get("pidStart")
+
+
+def describe(owner):
+    since = owner.get("since", "?")
+    what = f", for {owner['for']}" if owner.get("for") else ""
+    gone = " (its session has ended: stale)" if stale(owner) else ""
+    return f"{owner['agent']} session {owner['session']} in {owner['cwd']}, since {since}{what}{gone}"
+
+
+def held_by_other(cur, mine):
+    return cur and cur["session"] != mine["session"] and not stale(cur)
+
+
+def refuse(cur):
+    die(
+        f"{HOST} is in use by {describe(cur)}.\n"
+        "bt: wait until that session is done with it (bt status shows the lock). Only if it is "
+        "gone, or Kyle says so: bt lock break",
+        LOCK_HELD,
+    )
+
+
+def take_lock(what=None):
+    """Take the lock for this session (or renew it), or exit LOCK_HELD. `what` says what for;
+    a renewal without one keeps the earlier reason."""
+    with locked():
+        cur, mine = read_lock(), me()
+        if held_by_other(cur, mine):
+            refuse(cur)
+        if cur and cur["session"] != mine["session"]:
+            print(f"bt: taking over a stale lock: {describe(cur)}", file=sys.stderr)
+        renewal = cur and cur["session"] == mine["session"]
+        mine["since"] = (
+            cur["since"]
+            if renewal
+            else datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        )
+        what = what or (cur.get("for") if renewal else None)
+        if what:
+            mine["for"] = what
+        write_lock(mine)
+
+
+def check_lock():
+    """Exit LOCK_HELD if another session holds the lock; never takes it."""
+    with locked():
+        cur = read_lock()
+        if held_by_other(cur, me()):
+            refuse(cur)
+
+
+def release_lock():
+    """Release the lock if this session (or a gone one) holds it."""
+    with locked():
+        cur = read_lock()
+        if held_by_other(cur, me()):
+            refuse(cur)
+        if cur:
+            os.remove(LOCK_FILE)
+            print(f"bt: released the {HOST} lock", file=sys.stderr)
+
+
+def cmd_lock(a):
+    if a.action == "take":
+        take_lock(a.reason)
+    elif a.action == "release":
+        release_lock()
+    elif a.action == "break":
+        with locked():
+            cur = read_lock()
+            if cur:
+                os.remove(LOCK_FILE)
+                print(f"broke the lock of {describe(cur)}")
+            else:
+                print("nobody holds the lock")
+        return 0
+    cur = read_lock()
+    print(f"held by {describe(cur)}" if cur else "free")
+    return 0
+
+
 def cmd_status(a):
+    cur = read_lock()
     up = reachable()
     status = {"host": HOST, "reachable": up}
+    status["lock"] = describe(cur) if cur else "free"
     if up:
         r = run_ps(
             "$t = Get-ScheduledTask -TaskName 'windows-mcp-server' -ErrorAction SilentlyContinue\n"
@@ -161,6 +329,7 @@ def cmd_status(a):
         except (ValueError, IndexError):
             status["error"] = (r.stderr or r.stdout).strip()
     if a.json:
+        status["lock"] = dict(cur, stale=stale(cur)) if cur else None
         print(json.dumps(status))
     else:
         for k, v in status.items():
@@ -480,9 +649,15 @@ def game_ctl(g, action, backup=True, launch_args=""):
 
 
 def cmd_game(a):
-    return game_ctl(
-        game(a.game), a.action, backup=not a.no_backup, launch_args=" ".join(a.args)
-    )
+    g = game(a.game)
+    if a.action == "start":
+        take_lock(f"`bt game {g['id']} start`")
+    elif a.action == "stop":
+        check_lock()
+    rc = game_ctl(g, a.action, backup=not a.no_backup, launch_args=" ".join(a.args))
+    if a.action == "stop" and rc == 0:
+        release_lock()
+    return rc
 
 
 def cmd_logs(a):
@@ -517,6 +692,7 @@ def cmd_saves(a):
     else:
         if not a.name:
             die("which backup? see `bt saves <game> list`")
+        check_lock()
         script = (
             "NotRunning\n"
             f"$b = Join-Path {root} {ps_str(a.name)}\n"
@@ -796,6 +972,7 @@ def repo_path(g, rel=""):
 
 def cmd_deploy(a):
     g = game(a.game)
+    check_lock()
     stage = None if a.no_stage else a.stage or repo_path(g, g["stage"])
     rc, _ = deploy(g, stage)
     if rc == NEEDS_RESTART:
@@ -808,6 +985,7 @@ def cmd_deploy(a):
 
 def cmd_undeploy(a):
     g = game(a.game)
+    check_lock()
     script = (
         "NotRunning\n"
         + UNDEPLOY_FILES_PS
@@ -823,6 +1001,7 @@ def cmd_dev(a):
     game keeps running when only reloadable files changed (the host reloads the mod itself);
     otherwise it is stopped, deployed to and started again."""
     g = game(a.game)
+    take_lock(f"`bt dev {g['id']}`")
     if not a.no_build:
         print(f"bt: building: {g['build']}", file=sys.stderr)
         r = subprocess.run(["bash", "-c", g["build"]], cwd=repo_path(g))
@@ -879,6 +1058,8 @@ def host_command(g, line, port=None):
 
 def cmd_mod(a):
     g = game(a.game)
+    if a.command not in ("status", "log"):
+        check_lock()
     line = a.command + (f" {a.lines}" if a.command == "log" else "")
     reply = host_command(g, line, a.port)
     if a.command == "status":
@@ -918,6 +1099,7 @@ def cmd_snippet(a):
     if not name.endswith(".cxx"):
         die("UAL snippets are .cxx files")
     rel = loader_dir(g) + "\\scripts\\" + name
+    check_lock()
     if not a.remove:
         if not os.path.isfile(a.file):
             die(f"no such file: {a.file}")
@@ -1101,6 +1283,20 @@ def main():
     s.add_argument("game", choices=game_ids)
     s.add_argument("-n", "--lines", type=int, default=60)
     s.set_defaults(fn=cmd_crash)
+
+    s = sub.add_parser(
+        "lock",
+        help="show, take or release the lock that gives one session Babylon at a time",
+    )
+    s.add_argument(
+        "action",
+        nargs="?",
+        default="status",
+        choices=["status", "take", "release", "break"],
+        help="break: remove another session's lock (only when it is gone, or Kyle says so)",
+    )
+    s.add_argument("--reason", help="for take: what the lock is for")
+    s.set_defaults(fn=cmd_lock)
 
     a = p.parse_args()
     sys.exit(a.fn(a))
