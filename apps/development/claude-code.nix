@@ -47,6 +47,11 @@
           # CLAUDE_ENV_FILE runs whatever .envrc is allowed; trusting one stays a human decision
           "Bash(*direnv allow*)"
         ];
+        # Kyle approves these in the permission prompt, whatever the session's permission mode
+        permissions.ask = [
+          # deletes leftovers in /persist and /nobackup (snapshotted first, undoable for 30 days)
+          "Bash(*dradis prune*--yes*)"
+        ];
       };
 
       lspServers = {

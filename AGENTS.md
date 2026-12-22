@@ -95,7 +95,16 @@ The pre-commit hook runs treefmt; if it rewrites files, re-stage and commit agai
   wrong.
 - Adding a preserve entry for a directory an app is already using mounts an empty copy over it
   (`dradis verify` reports the old files as hidden). Stop the app and copy the data into the
-  preserve root before switching.
+  preserve root before switching. If the directory holds Home Manager links, the mount hides them
+  too and HM doesn't re-run when only the NixOS side changed: after the switch,
+  `run0 systemctl restart home-manager-<user>` and check the links are back.
+- Leftovers in the preserve roots ("Not claimed by any preserve entry": data of removed entries)
+  go through `dradis prune`, never a hand-run `rm` under `/persist` or `/nobackup`. Plain
+  `dradis prune` lists them with sizes and the commit that last mentioned each one; find out why
+  the entry went away, show Kyle the list, and run `dradis prune --yes [path...]` only once he
+  has said which to delete. That command asks him again in the permission prompt. It snapshots
+  first; `dradis prune --undo <path>` restores for 30 days. Tell Kyle before pruning networking
+  state such as `/persist/var/lib/NetworkManager`.
 - Never deploy to other hosts. Never run `task bootstrap:*` or `disko`; they wipe disks.
 - Boots are assessed too (`apps/base/boot-assessment.nix`): a new generation gets 3 boot tries
   and is only marked good once `dradis-boot-health` passes; a watchdog reboots unhealthy counted

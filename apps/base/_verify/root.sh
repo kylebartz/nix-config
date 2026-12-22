@@ -17,6 +17,49 @@ if [ "${1-}" = --compare-hidden ]; then
 	exit 0
 fi
 
+# Paths in the preserve roots that no preserve entry (or verify.claimed) accounts for: left over
+# from removed entries. Sets the `orphans` array. Shared with `dradis prune`, which may delete
+# only these.
+find_orphans() {
+	shopt -s nullglob dotglob
+	declare -A claimed ancestor
+	orphans=()
+	walk() {
+		local child
+		for child in "$1"/*; do
+			if [ -n "${claimed[$child]-}" ]; then
+				continue
+			elif [ -n "${ancestor[$child]-}" ] && [ -d "$child" ] && [ ! -L "$child" ]; then
+				walk "$child"
+			else
+				orphans+=("$child")
+			fi
+		done
+	}
+	for root in $(jq -r '.preserved | keys[]' "$VERIFY_DATA"); do
+		[ -d "$root" ] || continue
+		claimed=()
+		ancestor=()
+		# On-disk paths: preserved entries under this root, plus paths used directly (verify.claimed)
+		while IFS= read -r path; do
+			claimed["$path"]=1
+			parent=$path
+			while parent=${parent%/*} && [ "${#parent}" -gt "${#root}" ]; do ancestor["$parent"]=1; done
+		done < <(jq -r --arg r "$root" '
+      (.preserved[$r] | .directories[], .files[] | $r + .),
+      (.claimed[] | select(startswith($r + "/")))' "$VERIFY_DATA")
+		walk "$root"
+	done
+	shopt -u nullglob dotglob
+}
+
+# One orphan per line, for `dradis prune`.
+if [ "${1-}" = --orphans ]; then
+	find_orphans
+	if [ ${#orphans[@]} -gt 0 ]; then printf '%s\n' "${orphans[@]}"; fi
+	exit 0
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -124,38 +167,11 @@ if [ -n "$snapshot" ]; then
 fi
 
 # --- Orphans in the preserve roots ----------------------------------------------------------
-shopt -s nullglob dotglob
-declare -A claimed ancestor
-orphans=()
-walk() {
-	local child
-	for child in "$1"/*; do
-		if [ -n "${claimed[$child]-}" ]; then
-			continue
-		elif [ -n "${ancestor[$child]-}" ] && [ -d "$child" ] && [ ! -L "$child" ]; then
-			walk "$child"
-		else
-			orphans+=("$child")
-		fi
-	done
-}
-for root in $(jq -r '.preserved | keys[]' "$VERIFY_DATA"); do
-	[ -d "$root" ] || continue
-	claimed=()
-	ancestor=()
-	# On-disk paths: preserved entries under this root, plus paths used directly (verify.claimed)
-	while IFS= read -r path; do
-		claimed["$path"]=1
-		parent=$path
-		while parent=${parent%/*} && [ "${#parent}" -gt "${#root}" ]; do ancestor["$parent"]=1; done
-	done < <(jq -r --arg r "$root" '
-    (.preserved[$r] | .directories[], .files[] | $r + .),
-    (.claimed[] | select(startswith($r + "/")))' "$VERIFY_DATA")
-	walk "$root"
-done
+find_orphans
 if [ ${#orphans[@]} -gt 0 ]; then
 	warnings=$((warnings + 1))
-	echo "! Not claimed by any preserve entry (left over from removed entries? delete or re-add):"
+	echo "! Not claimed by any preserve entry (left over from removed entries? \`dradis prune\` lists"
+	echo "  and deletes them, or re-add the entry):"
 	du -sh "${orphans[@]}" 2>/dev/null | sed 's/^/    /'
 elif [ -n "$(jq -r '.preserved | keys[]' "$VERIFY_DATA")" ]; then
 	echo "✓ Everything in the preserve roots is claimed"
