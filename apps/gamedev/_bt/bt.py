@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -267,8 +268,75 @@ def cmd_mcp(a):
         return 130
 
 
+def cmd_forward(a):
+    """Make caprica's 127.0.0.1:<port> reachable on Babylon as 127.0.0.1:<port> (an SSH reverse
+    tunnel) until interrupted or terminated. Babylon cannot reach caprica directly, and caprica's
+    firewall stays as it is."""
+    remote = a.remote or a.port
+    # Windows lets a second listener bind the same port, so ssh would not notice a clash
+    busy = run_ps(
+        f"if (Get-NetTCPConnection -LocalPort {remote} -State Listen "
+        "-ErrorAction SilentlyContinue) { exit 1 }"
+    )
+    if busy.returncode == 1:
+        die(f"port {remote} is already in use on {HOST} (another bt forward?)")
+    if busy.returncode != 0:
+        die(f"could not check port {remote} on {HOST}")
+
+    # stop the tunnel on SIGTERM/SIGHUP too (a harness stopping a background job), not only Ctrl-C
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    proc = subprocess.Popen(
+        [
+            "ssh",
+            *SSH_OPTS,
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-o",
+            "ServerAliveInterval=15",
+            "-R",
+            f"127.0.0.1:{remote}:127.0.0.1:{a.port}",
+            HOST,
+        ],
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        try:
+            proc.wait(timeout=5)
+            die(f"could not forward port {remote} on {HOST}")
+        except subprocess.TimeoutExpired:
+            pass
+        print(
+            f"{HOST} 127.0.0.1:{remote} -> caprica 127.0.0.1:{a.port}; Ctrl-C to stop",
+            flush=True,
+        )
+        return proc.wait()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+
+
 def cmd_push(a):
     push(a.local, a.remote)
+    return 0
+
+
+def cmd_pull(a):
+    """Copy a file (or with -r a folder) from Babylon; remote path with forward slashes."""
+    ssh_bin = shutil.which("ssh") or "ssh"
+    flags = ["-r"] if a.recursive else []
+    r = subprocess.run(
+        ["scp", "-q", *flags, "-S", ssh_bin, *SSH_OPTS, f"{HOST}:{a.remote}", a.local]
+    )
+    if r.returncode != 0:
+        die(f"copying {a.remote} to {a.local} failed")
     return 0
 
 
@@ -918,10 +986,24 @@ def main():
     s.add_argument("name", choices=sorted(MCP_SERVERS))
     s.set_defaults(fn=cmd_mcp)
 
+    s = sub.add_parser(
+        "forward",
+        help="make a port on caprica's 127.0.0.1 reachable on Babylon's, until Ctrl-C",
+    )
+    s.add_argument("port", type=int, help="caprica's port, e.g. a local test server's")
+    s.add_argument("--remote", type=int, help="port on Babylon (default: the same)")
+    s.set_defaults(fn=cmd_forward)
+
     s = sub.add_parser("push", help="copy a file to Babylon")
     s.add_argument("local")
     s.add_argument("remote", help="e.g. C:/dev/foo.txt")
     s.set_defaults(fn=cmd_push)
+
+    s = sub.add_parser("pull", help="copy a file (or -r a folder) from Babylon")
+    s.add_argument("remote", help="e.g. C:/Games/foo/bar.exe")
+    s.add_argument("local")
+    s.add_argument("-r", "--recursive", action="store_true")
+    s.set_defaults(fn=cmd_pull)
 
     s = sub.add_parser(
         "provision",

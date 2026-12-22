@@ -1,6 +1,6 @@
 ---
 name: babylon
-description: Run, inspect and debug Windows games on Babylon, Kyle's Windows gaming PC, from caprica. Use for any game-modding or reverse-engineering task that needs the game running, a Windows debugger, Frida, or a look at Babylon's screen.
+description: Run, inspect and debug Windows games on Babylon, Kyle's Windows gaming PC, from caprica, and the game-modding tools on caprica. Use for any game-modding or reverse-engineering task: one that needs the game running, a Windows debugger, Frida, a look at Babylon's screen, a mod talking to a local Archipelago server, or static analysis (Ghidra).
 ---
 
 # Babylon
@@ -15,7 +15,12 @@ static analysis stay on caprica; Babylon is only the target. Drive it with `bt` 
 - `bt exec '<PowerShell>'`, `bt exec -f script.ps1`, or a script on stdin: runs Windows
   PowerShell 5.1 on Babylon. Quoting, error output and exit codes are handled (exit 254 = the
   script didn't parse). Prefer a script file over long inline commands.
-- `bt push <local> C:/dev/<path>`: copy a file over.
+- `bt push <local> C:/dev/<path>`: copy a file over; `bt pull <C:/path> <local> [-r]` copies a
+  file (or folder) back, e.g. a game binary into a project's `local/` for analysis.
+- `bt forward <port> [--remote P]`: make caprica's `127.0.0.1:<port>` reachable on Babylon as
+  `127.0.0.1:<port>` (an SSH reverse tunnel) until Ctrl-C or SIGTERM. Babylon cannot reach
+  caprica otherwise, and caprica's firewall must not be changed: this is the only way. Run it
+  in the background; it refuses a port already listening on Babylon.
 - `bt provision`: report drift from Babylon's declared setup; `--apply` only when asked.
 
 ## Games
@@ -71,6 +76,34 @@ and `scp` needs `-S $(command -v ssh)` inside Orca's sandbox. `bt` deals with bo
   name, e.g. `frida -n CodeVein-Win64-Shipping.exe -l C:\dev\x.js`. Copy scripts with `bt push`.
 - x64dbg, WinDbg, and Sysinternals (`procmon64`, `procexp64`, `procdump64`, `dbgview64`) on PATH.
 - Games are under `C:\Games\Steam\steamapps\common\`.
+
+## Testing a mod against a local Archipelago server
+
+The server runs on caprica, the game on Babylon:
+
+1. Archipelago is not on caprica's PATH. game-mod-libs' dev shell has it; otherwise
+   `nix shell nixpkgs#archipelago`. Run its programs through the launcher:
+   `archipelago --executable=ArchipelagoGenerate|ArchipelagoServer ...`.
+2. Generate a seed from player YAMLs in a scratch directory
+   (`ArchipelagoGenerate --player_files_path players --outputpath out`), then serve it bound to
+   loopback only: `ArchipelagoServer out/<file>.zip --host 127.0.0.1 --port 38281`. Give it a
+   scratch `HOME`: Archipelago writes its settings and caches there. game-mod-libs'
+   `archipelago/tests/smoke-test.sh` does all of this and is the working example.
+3. `bt forward 38281` in the background, then connect the mod to `127.0.0.1:38281`.
+4. Stop the server and the forward when done.
+
+A game's own world (`.apworld`) is not in nixpkgs' Archipelago. How the AppImage loads a
+custom one has not been tried yet: find out and note it here. Until a game has its world, test
+with a built-in one (game-mod-libs' tests use APQuest).
+
+## Static analysis on caprica
+
+- Ghidra (with ReVa) is the disassembler; don't use IDA. Ghidra projects live in the project's
+  gitignored `local/`; findings go into the project's `research/` as text, which is the source
+  of truth. Kyle opens Ghidra; the `ghidra` MCP only works while it is running.
+- ImHex for binary files and save formats.
+- Game files and anything generated from them (SDK dumps, databases) stay in `local/`, never
+  committed. Get them with `bt pull`; never modify the installed game's own files.
 
 ## Rules
 
