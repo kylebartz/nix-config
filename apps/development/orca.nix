@@ -14,6 +14,9 @@
       ".agents/skills/orca-cli/" # Orca installs its CLI skill for agents on every launch
       ".local/bin/orca" # CLI shims, rewritten on every start
       ".local/bin/orca-ide"
+      # Orca installs its agent hooks into ~/.claude as well as CLAUDE_CONFIG_DIR on every start;
+      # Claude Code reads only the latter (.config/claude, preserved in claude-code.nix)
+      ".claude/settings.json"
     ];
 
     # One Orca runtime serves this profile at a time, either of two:

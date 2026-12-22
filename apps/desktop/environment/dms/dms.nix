@@ -27,8 +27,19 @@
       # enableSystemSound = true;
     };
 
-    home.preserve.directories = [".config/DankMaterialShell"];
-    # cava (enableAudioWavelength) writes its default shaders and themes on start
-    home.preserve.ephemeral = [".config/cava/"];
+    home.preserve.directories = [
+      # first-launch and per-version changelog markers (without them the changelog opens on
+      # every boot), downloaded themes; settings.json is a Home Manager link. DMS 2.x renamed
+      # this from .config/DankMaterialShell, and its migration can't move a preserve mount.
+      ".config/dms"
+      # launcher ranking and query history, wellbeing (screen time) database, notepad
+      ".local/state/dms"
+    ];
+    home.preserve.ephemeral = [
+      # cava (enableAudioWavelength) writes its default shaders and themes on start
+      ".config/cava/"
+      # DMS regenerates these Hyprland snippets from its settings on start
+      ".config/hypr/dms/"
+    ];
   };
 }
