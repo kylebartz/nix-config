@@ -75,6 +75,14 @@ it is installed, its saves, logs and crash reports, the plugin loader it uses (p
   10; `inf` until Ctrl-C) and streams what it prints: `console.log` lines and each `send()` as
   `message: {...}`. Hook, collect, then `send()` the result before the time is up. Send JSON:
   a binary payload (an ArrayBuffer) prints as `{}`, so hex-encode bytes into the payload. Script errors print and exit 1.
+- `bt key <id> <chord>... [--hold ms] [--gap ms]`: hold keys in the running game, e.g.
+  `bt key code-vein w+shift --hold 1500` to sprint forward, `bt key code-vein w a --hold 800`
+  for two moves in a row. It brings the game to the foreground first (and refuses to press
+  anything if it can't), sends scancodes from the desktop session, and always releases what
+  it pressed. Names: letters, digits, `f1`-`f12`, `space`, `enter`, `esc`, `tab`, `shift`,
+  `ctrl`, `alt`, arrows (`up`...), `home`/`end`/`pageup`/`pagedown`, `insert`/`delete`.
+  Windows-MCP's `Shortcut` only taps keys; use this to hold them. If it can't bring the game
+  forward, switch to it with Windows-MCP's `App` (mode switch) and retry.
 - `bt crash <id>`: the newest crash report: UAL's `CrashDumps/*.log` (readable: module offsets,
   snippet line, stack) or UE's crash folder plus the game log's `LogWindows: Error` lines.
 - `bt saves <id> list|backup [label]|restore <name>`: backups live in `C:\dev\bt\<id>\saves`;

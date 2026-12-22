@@ -1203,6 +1203,155 @@ def cmd_crash(a):
     return run_game_ps(g, f"$Lines = {a.lines}\n" + CRASH_PS).returncode
 
 
+# --- keyboard input ----------------------------------------------------------------------------
+#
+# Holding keys in the game (walking, sprinting), which Windows-MCP's Shortcut can't: it only taps.
+# SendInput only reaches the desktop from the logged-in session, so the key script runs there as
+# a scheduled task (like `bt game start`), brings the game to the foreground, presses, waits and
+# releases. Keys go by scancode: games read those, not virtual keys.
+
+# set 1 scancodes; (code, extended)
+SCANCODES = {
+    **{c: (0x10 + i, False) for i, c in enumerate("qwertyuiop")},
+    **{c: (0x1E + i, False) for i, c in enumerate("asdfghjkl")},
+    **{c: (0x2C + i, False) for i, c in enumerate("zxcvbnm")},
+    **{str((i + 1) % 10): (0x02 + i, False) for i in range(10)},
+    **{f"f{i + 1}": (0x3B + i, False) for i in range(10)},
+    "f11": (0x57, False),
+    "f12": (0x58, False),
+    "esc": (0x01, False),
+    "minus": (0x0C, False),
+    "equals": (0x0D, False),
+    "backspace": (0x0E, False),
+    "tab": (0x0F, False),
+    "enter": (0x1C, False),
+    "ctrl": (0x1D, False),
+    "shift": (0x2A, False),
+    "rshift": (0x36, False),
+    "alt": (0x38, False),
+    "space": (0x39, False),
+    "capslock": (0x3A, False),
+    "rctrl": (0x1D, True),
+    "ralt": (0x38, True),
+    "up": (0x48, True),
+    "left": (0x4B, True),
+    "right": (0x4D, True),
+    "down": (0x50, True),
+    "home": (0x47, True),
+    "end": (0x4F, True),
+    "pageup": (0x49, True),
+    "pagedown": (0x51, True),
+    "insert": (0x52, True),
+    "delete": (0x53, True),
+}
+
+# runs in the desktop session; writes "ok" or "error: ..." to $Out
+KEY_TASK_PS = r"""
+$ErrorActionPreference = 'Stop'
+$result = 'error: did not finish'
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class BtKeys {
+  [StructLayout(LayoutKind.Sequential)]
+  struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Explicit, Size = 40)]
+  struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; }
+  [DllImport("user32.dll")] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  public static uint Key(ushort scan, bool extended, bool up) {
+    var i = new INPUT();
+    i.type = 1;
+    i.ki.wScan = scan;
+    i.ki.dwFlags = 0x8u | (extended ? 0x1u : 0u) | (up ? 0x2u : 0u);
+    return SendInput(1, new[] { i }, Marshal.SizeOf(typeof(INPUT)));
+  }
+}
+'@
+  $p = Get-Process -Id $GamePid
+  [void](New-Object -ComObject WScript.Shell).AppActivate($p.Id)
+  [void][BtKeys]::SetForegroundWindow($p.MainWindowHandle)
+  Start-Sleep -Milliseconds 300
+  # keys sent to another window would type into it: refuse
+  if ([BtKeys]::GetForegroundWindow() -ne $p.MainWindowHandle) { throw 'could not bring the game to the foreground' }
+  foreach ($chord in $Chords) {
+    $down = New-Object Collections.ArrayList
+    try {
+      foreach ($k in $chord) {
+        if ([BtKeys]::Key($k[0], $k[1], $false) -ne 1) { throw "SendInput refused key $($k[0])" }
+        [void]$down.Add($k)
+      }
+      Start-Sleep -Milliseconds $Hold
+    } finally {
+      # release whatever went down, last first, even if something failed
+      for ($i = $down.Count - 1; $i -ge 0; $i--) { [void][BtKeys]::Key($down[$i][0], $down[$i][1], $true) }
+    }
+    Start-Sleep -Milliseconds $Gap
+  }
+  $result = 'ok'
+} catch {
+  $result = "error: $_"
+} finally {
+  Set-Content -Path $Out -Value $result
+}
+"""
+
+# runs over SSH: hands KEY_TASK_PS to the desktop session and waits for its result
+KEY_PS = r"""
+$p = GameProc | Select-Object -First 1
+if (-not $p) { throw "$($G.name) is not running: bt game $($G.id) start" }
+$user = (Get-CimInstance Win32_ComputerSystem).UserName
+if (-not $user) { throw 'nobody is logged in to the desktop' }
+$script = Join-Path $Work 'key.ps1'
+$out = Join-Path $Work 'key.out'
+Remove-Item $out -ErrorAction SilentlyContinue
+$body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($TaskB64))
+$head = "`$GamePid = $($p.Id)`n`$Out = '$out'`n"
+[IO.File]::WriteAllText($script, $head + $body, (New-Object Text.UTF8Encoding $true))
+$ps = Join-Path $PSHOME 'powershell.exe'
+$action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskPath '\bt\' -TaskName 'key' -Action $action -Principal $principal -Force | Out-Null
+Start-ScheduledTask -TaskPath '\bt\' -TaskName 'key'
+$deadline = (Get-Date).AddSeconds($WaitSeconds)
+while (-not (Test-Path $out)) {
+  if ((Get-Date) -gt $deadline) { throw "the key task did not finish within $WaitSeconds s" }
+  Start-Sleep -Milliseconds 200
+}
+$r = (Get-Content $out -Raw).Trim()
+if ($r -ne 'ok') { throw $r }
+"pressed: $KeysText"
+"""
+
+
+def parse_chord(text):
+    keys = []
+    for name in text.lower().split("+"):
+        if name not in SCANCODES:
+            die(f"unknown key {name!r}; known: {', '.join(sorted(SCANCODES))}")
+        keys.append(SCANCODES[name])
+    return keys
+
+
+def cmd_key(a):
+    g = game(a.game)
+    check_lock()
+    chords = [parse_chord(c) for c in a.keys]
+    # chords: [[[scancode, extended], ...], ...]
+    task = (
+        f"$Chords = {ps_str(json.dumps(chords))} | ConvertFrom-Json\n"
+        f"$Hold = {a.hold}\n$Gap = {a.gap}\n" + KEY_TASK_PS
+    )
+    wait = 30 + len(chords) * (a.hold + a.gap) // 1000
+    pre = (
+        f"$TaskB64 = {ps_str(base64.b64encode(task.encode()).decode())}\n"
+        f"$WaitSeconds = {wait}\n$KeysText = {ps_str(' '.join(a.keys))}\n"
+    )
+    return run_game_ps(g, pre + KEY_PS).returncode
+
+
 # --- Frida -------------------------------------------------------------------------------------
 
 # Frida's REPL in quiet mode (-q) prints each send() as a `message:` line and quits once the
@@ -1727,6 +1876,24 @@ def main():
     s.add_argument("game", choices=game_ids)
     s.add_argument("-n", "--lines", type=int, default=60)
     s.set_defaults(fn=cmd_crash)
+
+    s = sub.add_parser(
+        "key",
+        help="hold keys in the running game (brought to the foreground), e.g. w+shift",
+    )
+    s.add_argument("game", choices=game_ids)
+    s.add_argument(
+        "keys",
+        nargs="+",
+        help="chords pressed one after another; + joins keys held together (w+shift)",
+    )
+    s.add_argument(
+        "--hold", type=int, default=100, help="ms to hold each chord (default 100)"
+    )
+    s.add_argument(
+        "--gap", type=int, default=100, help="ms between chords (default 100)"
+    )
+    s.set_defaults(fn=cmd_key)
 
     s = sub.add_parser(
         "frida",
