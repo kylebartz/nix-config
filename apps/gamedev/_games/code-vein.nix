@@ -37,7 +37,8 @@
   devhostPort = 27050; # hot-reload host commands (`bt mod`)
   # `bt dev code-vein`: build and stage the mod on caprica, then deploy the stage into installDir
   repo = "~/Code/code-vein-ap";
-  build = "nix develop --command cmake --workflow --preset cross";
+  # the repo's Taskfile; PRESET pinned so the stage below is where it lands
+  build = "nix develop --command task build PRESET=cross";
   stage = "build/cross/stage";
   devLog = "host";
 }
