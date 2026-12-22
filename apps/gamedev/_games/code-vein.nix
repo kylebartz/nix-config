@@ -31,7 +31,7 @@
   ];
   logs = {
     game = "%LOCALAPPDATA%/CodeVein/Saved/Logs/CodeVein.log";
-    host = "CodeVein/Binaries/Win64/scripts/mhr-host.log"; # hot-reload host, and the mod's own lines
+    host = "CodeVein/Binaries/Win64/scripts/hot-reload-host.log"; # hot-reload host, and the mod's own lines
     loader = "CodeVein/Binaries/Win64/winmm.log";
   };
   devhostPort = 27050; # hot-reload host commands (`bt mod`)
