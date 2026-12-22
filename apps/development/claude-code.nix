@@ -34,7 +34,7 @@
           ''}";
         };
         # A nudge, not a boundary: patterns don't catch every way to spell a command.
-        # The CLAUDE.md note below carries the actual rule.
+        # The shared agent instructions (agents.nix) carry the actual rules.
         permissions.deny = [
           # skipping hooks (-n is --no-verify for commit) bypasses the treefmt pre-commit hook
           "Bash(*--no-verify*)"
@@ -48,15 +48,6 @@
           "Bash(*direnv allow*)"
         ];
       };
-
-      context = ''
-        # Git
-
-        Git identity is configured declaratively (Home Manager); never run `git config --global`
-        or change `user.*`, `core.hooksPath` or signing settings. Never skip hooks
-        (`--no-verify`, `git commit -n`): if a pre-commit hook rewrites files, re-stage and commit
-        again; if it fails, fix the cause.
-      '';
 
       lspServers = {
         nix = {
