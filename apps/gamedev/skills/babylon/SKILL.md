@@ -45,17 +45,22 @@ it is installed, its saves, logs and crash reports, the plugin loader it uses (p
 `_bt/package.nix`), and its mod project's repo, build command and stage.
 
 - `bt game <id> start|stop|status`: start launches through Steam in the desktop session (saves
-  are backed up first; `--no-backup` to skip) and waits for the process; stop kills it.
-- `bt dev <id> [-f]`: the inner loop. Builds the mod in its repo and deploys the stage. If the
+  are backed up first, unless they haven't changed since the last backup; `--no-backup` to
+  skip) and waits for the process; stop kills it.
+- `bt dev <id> [-f]`: the inner loop. Builds the mod and deploys the stage. It builds the
+  checkout you run it in when that is the profile's repo or a worktree of it (it says so),
+  else the profile's repo; `--repo <path>` picks one. If the
   game is running and only files it hasn't locked changed (the mod DLL), they are copied in and
   the hot-reload host reloads the mod; the game keeps running. Otherwise (the host or loader
   changed, files were removed, the game isn't running) it stops, deploys and starts the game.
   `--restart` always restarts; `--no-build` redeploys as is; `-f` then follows the mod's log.
+  Builds in different checkouts differ byte for byte (the hot-reload host too), so switching
+  between a worktree and the main checkout restarts a running game.
 - `bt mod <id> status|reload|load|unload|log [n]`: talk to the hot-reload host in the
   running game (port `devhostPort`, default 27050). Fails at once if nothing listens.
 - `bt logs <id> [name] [-n N] [-f]`: tail a log named in the profile (`game`, `host`, `loader`).
-- `bt deploy <id> [stage]` / `bt undeploy <id>`: put a stage directory (a mirror of the game
-  folder) plus the profile's loader and its `scripts/global.ini` into the game; `--no-stage`
+- `bt deploy <id> [stage] [--repo <path>]` / `bt undeploy <id>`: put a stage directory (a
+  mirror of the game folder; default: the stage of the checkout `bt dev` would build) plus the profile's loader and its `scripts/global.ini` into the game; `--no-stage`
   deploys only the loader. Files it replaces are restored by undeploy. With the game running,
   deploy copies only changed, unlocked files, or exits 3 if the game must stop first. Undeploy
   also removes snippets, the profile's `runtimeFiles` (loader/host logs, crash dumps) and the
@@ -65,12 +70,24 @@ it is installed, its saves, logs and crash reports, the plugin loader it uses (p
   snippet that throws in `Init` is unloaded with a log line, but after that UAL stopped picking
   up snippet changes until the game restarted. Good for quick experiments; real mod code goes
   in the mod.
+- `bt frida <id> <script.js> [--for N] [--process name|pid] [-- frida args]`: copies the
+  script over, attaches it to the running game (or another process) for N seconds (default
+  10; `inf` until Ctrl-C) and streams what it prints: `console.log` lines and each `send()` as
+  `message: {...}`. Hook, collect, then `send()` the result before the time is up. Send JSON:
+  a binary payload (an ArrayBuffer) prints as `{}`, so hex-encode bytes into the payload. Script errors print and exit 1.
 - `bt crash <id>`: the newest crash report: UAL's `CrashDumps/*.log` (readable: module offsets,
   snippet line, stack) or UE's crash folder plus the game log's `LogWindows: Error` lines.
 - `bt saves <id> list|backup [label]|restore <name>`: backups live in `C:\dev\bt\<id>\saves`;
   restore first backs up the current saves as `pre-restore`.
 
 If `start` times out, Steam is probably showing a dialog: look with the `babylon` MCP.
+
+### Code Vein
+
+- After "Press Any Key", a click works (Space didn't). The game then asks Online or Offline
+  with **Online preselected**: never press Enter twice in a row there. Take a screenshot,
+  select Offline, confirm it is highlighted, then press Enter.
+- In menus the mouse only moves the cursor; Enter confirms.
 
 Don't hand-roll `ssh babylon ...`: the SSH shell is PowerShell 7, which hides native exit codes,
 and `scp` needs `-S $(command -v ssh)` inside Orca's sandbox. `bt` deals with both.
@@ -86,8 +103,9 @@ need to see the screen.
 ## Tools on Babylon
 
 - `C:\dev`: working directory (deployments, dumps), excluded from Defender scans.
-- Frida 17.32.1: `frida`, `frida-trace`, `frida-ps` (in `~\.local\bin`). Attach by process
-  name, e.g. `frida -n CodeVein-Win64-Shipping.exe -l C:\dev\x.js`. Copy scripts with `bt push`.
+- Frida 17.32.1: `frida`, `frida-trace`, `frida-ps` (in `~\.local\bin`, on PATH in
+  `bt exec`; not in Windows-MCP's PowerShell). Prefer `bt frida` for scripts; `frida -q`
+  alone quits as soon as the script has loaded, so use `-t <seconds>` to stay attached.
 - x64dbg, WinDbg, and Sysinternals (`procmon64`, `procexp64`, `procdump64`, `dbgview64`) on PATH.
 - Games are under `C:\Games\Steam\steamapps\common\`.
 

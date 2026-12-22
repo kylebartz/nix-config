@@ -61,6 +61,9 @@ SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "WarnWeakCryp
 # a script block's does not), syntax-checked first (exit 254 with plain messages if it doesn't
 # parse), then run with errors merged into the pipeline and printed as plain text on stderr.
 PS_WRAPPER = """$ProgressPreference = 'SilentlyContinue'
+# uv installs tools (Frida, Windows-MCP) here without adding it to the user's PATH
+$__bin = Join-Path $env:USERPROFILE '.local\\bin'
+if ((Test-Path $__bin) -and (($env:Path -split ';') -notcontains $__bin)) {{ $env:Path = "$__bin;$env:Path" }}
 $__f = Join-Path $env:TEMP ('bt-' + [guid]::NewGuid() + '.ps1')
 $__src = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{script_b64}'))
 [IO.File]::WriteAllText($__f, $__src, (New-Object Text.UTF8Encoding $true))
@@ -563,7 +566,19 @@ function BackupSaves([string]$label) {{
   $name = (Get-Date -Format 'yyyyMMdd-HHmmss') + $(if ($label) {{ "-$label" }})
   $root = Join-Path $Work 'saves'
   New-Item -ItemType Directory -Force $root | Out-Null
+  # what the saves looked like at the last backup: an automatic one is skipped if nothing changed
+  $state = Join-Path $root 'last-backup.json'
+  $files = @(Get-ChildItem $src -Recurse -File | Sort-Object FullName | ForEach-Object {{
+    '{{0}}|{{1}}|{{2}}' -f $_.FullName.Substring($src.Length), $_.Length, $_.LastWriteTimeUtc.Ticks }})
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $print = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($files -join "`n")))
+  $last = if (Test-Path $state) {{ Get-Content $state -Raw | ConvertFrom-Json }}
+  if ($label -eq 'auto' -and $last -and $last.print -eq $print -and (Test-Path (Join-Path $root $last.name))) {{
+    "saves unchanged since backup $($last.name); not backing up again"
+    return
+  }}
   Copy-Item $src (Join-Path $root $name) -Recurse
+  [pscustomobject]@{{ name = $name; print = $print }} | ConvertTo-Json | Set-Content $state
   "saves backed up: $name"
   # keep the 20 newest automatic backups; labelled ones stay until removed by hand
   Get-ChildItem $root -Directory -Filter '*-auto' | Sort-Object Name -Descending |
@@ -738,7 +753,8 @@ function ReadManifest {
   $m
 }
 function WriteManifest($files, $dirs) {
-  [pscustomobject]@{ files = $files; dirs = @($dirs | Where-Object { $_ }) } | ConvertTo-Json -Depth 4 | Set-Content $manifest
+  # source: the caprica checkout the deployment was built in, for bt's messages
+  [pscustomobject]@{ files = $files; dirs = @($dirs | Where-Object { $_ }); source = $Source } | ConvertTo-Json -Depth 4 | Set-Content $manifest
 }
 # creates a folder and any missing parents, recording each one it created in $script:created
 function EnsureDir([string]$dir) {
@@ -833,7 +849,7 @@ foreach ($rel in $changed) {
   try { ([IO.File]::Open($t, 'Open', 'ReadWrite', 'None')).Close() } catch { $locked += $rel }
 }
 if ($locked) {
-  "in use by the running game: $($locked -join ', ')"
+  "in use by the running game, so it needs a restart: $($locked -join ', ')"
   exit NEEDS_RESTART
 }
 $stage = ExpandStage
@@ -895,7 +911,8 @@ def sha256(path):
 
 
 def remote_state(g):
-    """(is the game running, the deployed files' hashes or None if nothing is deployed)"""
+    """(is the game running, the deployed files' hashes or None if nothing is deployed, the
+    checkout they were built in or None)"""
     script = (
         "if (GameProc) { 'running' } else { 'stopped' }\n"
         "$m = Join-Path $Work 'deployed.json'\n"
@@ -907,17 +924,17 @@ def remote_state(g):
     first, _, rest = r.stdout.partition("\n")
     running = first.strip() == "running"
     if not rest.strip():
-        return running, None
+        return running, None, None
     manifest = json.loads(rest)
     if isinstance(manifest, list):  # the first format: no hashes
-        return running, {rel: "" for rel in manifest}
-    return running, manifest.get("files") or {}
+        return running, {rel: "" for rel in manifest}, None
+    return running, manifest.get("files") or {}, manifest.get("source")
 
 
-def deploy_ps(g, script, new_files, extra=""):
+def deploy_ps(g, script, new_files, extra="", source=None):
     pre = (
         f"$NewFilesB64 = {ps_str(base64.b64encode(json.dumps(new_files).encode()).decode())}\n"
-        + extra
+        f"$Source = {ps_str(source or '')}\n" + extra
     )
     body = MANIFEST_PS + script.replace("UNDEPLOY_FILES", UNDEPLOY_FILES_PS).replace(
         "NEEDS_RESTART", str(NEEDS_RESTART)
@@ -940,22 +957,22 @@ def push_zip(g, files, rels):
         push(archive, f"{REMOTE_DIR}/{g['id']}/stage.zip")
 
 
-def deploy(g, stage):
+def deploy(g, stage, source=None):
     """Deploy; returns (exit code, whether the game was running). The code is NEEDS_RESTART when
-    the change can't go into the running game."""
+    the change can't go into the running game. `source` is the checkout the stage was built in."""
     with tempfile.TemporaryDirectory() as tmp:
         files = collect_deployment(g, stage, tmp)
         hashes = {rel: sha256(path) for rel, path in files.items()}
-        running, deployed = remote_state(g)
+        running, deployed, deployed_from = remote_state(g)
         if not running:
             push_zip(g, files, sorted(files))
             extra_dirs = []
             if g.get("loader", {}).get("crashDumps"):
                 extra_dirs.append(loader_dir(g) + "\\CrashDumps")
             extra = "$ExtraDirs = @(" + ", ".join(ps_str(d) for d in extra_dirs) + ")\n"
-            return deploy_ps(g, FULL_DEPLOY_PS, hashes, extra), False
+            return deploy_ps(g, FULL_DEPLOY_PS, hashes, extra, source), False
         if deployed is None:
-            print("nothing deployed yet: the first deploy needs the game stopped")
+            print("nothing deployed by bt yet: the first deploy needs the game stopped")
             return NEEDS_RESTART, True
         removed = sorted(set(deployed) - set(hashes))
         if removed:
@@ -965,19 +982,55 @@ def deploy(g, stage):
         if not changed:
             print("nothing changed")
             return 0, True
+        if (
+            deployed_from
+            and source
+            and os.path.realpath(deployed_from) != os.path.realpath(source)
+        ):
+            # e.g. a worktree's hot-reload host vs the main checkout's: the same code, but built in
+            # another directory, so not the same bytes, and the game has it loaded
+            print(
+                f"note: the deployed build came from {deployed_from}, this one from {source}; files "
+                "built in another tree differ byte for byte, so locked ones need a restart"
+            )
         push_zip(g, files, changed)
-        return deploy_ps(g, LIVE_DEPLOY_PS, hashes), True
+        return deploy_ps(g, LIVE_DEPLOY_PS, hashes, source=source), True
 
 
-def repo_path(g, rel=""):
-    return os.path.join(os.path.expanduser(g["repo"]), rel)
+def git_lines(path, *args):
+    r = subprocess.run(
+        ["git", "-C", path, *args], capture_output=True, text=True, check=False
+    )
+    return r.stdout.split("\n") if r.returncode == 0 else None
+
+
+def checkout(g, explicit=None):
+    """The checkout of the game's mod project to build and deploy: --repo if given, else the
+    one bt runs in when it is the profile's repo or a worktree of it, else the profile's repo."""
+    main = os.path.expanduser(g["repo"])
+    if explicit:
+        return os.path.abspath(os.path.expanduser(explicit))
+    here = git_lines(
+        os.getcwd(),
+        "rev-parse",
+        "--path-format=absolute",
+        "--show-toplevel",
+        "--git-common-dir",
+    )
+    theirs = git_lines(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if here and theirs and os.path.realpath(here[1]) == os.path.realpath(theirs[0]):
+        if os.path.realpath(here[0]) != os.path.realpath(main):
+            print(f"bt: using this worktree: {here[0]}", file=sys.stderr)
+        return here[0]
+    return main
 
 
 def cmd_deploy(a):
     g = game(a.game)
     check_lock()
-    stage = None if a.no_stage else a.stage or repo_path(g, g["stage"])
-    rc, _ = deploy(g, stage)
+    repo = checkout(g, a.repo)
+    stage = None if a.no_stage else a.stage or os.path.join(repo, g["stage"])
+    rc, _ = deploy(g, stage, repo)
     if rc == NEEDS_RESTART:
         print(
             f"bt: stop the game first (bt game {g['id']} stop), or use bt dev {g['id']}",
@@ -1005,14 +1058,15 @@ def cmd_dev(a):
     otherwise it is stopped, deployed to and started again."""
     g = game(a.game)
     take_lock(f"`bt dev {g['id']}`")
+    repo = checkout(g, a.repo)
     if not a.no_build:
-        print(f"bt: building: {g['build']}", file=sys.stderr)
-        r = subprocess.run(["bash", "-c", g["build"]], cwd=repo_path(g))
+        print(f"bt: building in {repo}: {g['build']}", file=sys.stderr)
+        r = subprocess.run(["bash", "-c", g["build"]], cwd=repo)
         if r.returncode != 0:
             die("build failed", r.returncode)
-    stage = repo_path(g, g["stage"])
+    stage = os.path.join(repo, g["stage"])
     launch = " ".join(a.args)
-    rc, running = (NEEDS_RESTART, True) if a.restart else deploy(g, stage)
+    rc, running = (NEEDS_RESTART, True) if a.restart else deploy(g, stage, repo)
     if rc == 0 and running:
         print(
             f"deployed into the running game; the host reloads the mod (bt mod {g['id']} status)"
@@ -1023,7 +1077,7 @@ def cmd_dev(a):
         print("bt: restarting the game", file=sys.stderr)
         rc = game_ctl(g, "stop")
         if rc == 0:
-            rc, _ = deploy(g, stage)
+            rc, _ = deploy(g, stage, repo)
         if rc == 0:
             rc = game_ctl(g, "start", launch_args=launch)
     if rc != 0:
@@ -1147,6 +1201,85 @@ if ($G.logs.game) {
 def cmd_crash(a):
     g = game(a.game)
     return run_game_ps(g, f"$Lines = {a.lines}\n" + CRASH_PS).returncode
+
+
+# --- Frida -------------------------------------------------------------------------------------
+
+# Frida's REPL in quiet mode (-q) prints each send() as a `message:` line and quits once the
+# script has loaded, unless -t keeps it attached: that is what makes "hook for N seconds, then
+# report" work. After -t runs out it can take ~30 s more to exit, and a helper it starts keeps its
+# output pipes open as long, so bt streams both, and ends it a few seconds after the time is up.
+# Attaches by pid: the game's, unless --process.
+FRIDA_PS = r"""
+$frida = Join-Path $env:USERPROFILE '.local\bin\frida.exe'
+if (-not (Test-Path $frida)) { throw "no Frida at $frida (bt provision)" }
+if ($Target) {
+  $p = if ($Target -match '^\d+$') { Get-Process -Id $Target -ErrorAction SilentlyContinue }
+       else { Get-Process -Name $Target -ErrorAction SilentlyContinue | Select-Object -First 1 }
+  if (-not $p) { throw "no process $Target" }
+} else {
+  $p = GameProc | Select-Object -First 1
+  if (-not $p) { throw "$($G.name) is not running: bt game $($G.id) start" }
+}
+"attached to $($p.Name) (pid $($p.Id)) for $(if ($For -eq 'inf') { 'ever, Ctrl-C to stop' } else { "$For s" })"
+$psi = New-Object Diagnostics.ProcessStartInfo $frida
+$psi.Arguments = (@('-p', $p.Id, '-l', $Script, '-q', '-t', $For) + $Extra | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join ' '
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$proc = [Diagnostics.Process]::Start($psi)
+# both streams line by line; their pipes can stay open after frida is gone (its helper holds
+# them), so stop at the deadline or a moment after frida has exited, not at end of file
+$streams = @{ out = $proc.StandardOutput; err = $proc.StandardError }
+$pending = @{}
+foreach ($k in $streams.Keys) { $pending[$k] = $streams[$k].ReadLineAsync() }
+$deadline = if ($For -eq 'inf') { [DateTime]::MaxValue } else { (Get-Date).AddSeconds([double]$For + 5) }
+$exited = $null
+try {
+  while ($pending.Count -and (Get-Date) -lt $deadline) {
+    $any = $false
+    foreach ($k in @($pending.Keys)) {
+      if (-not $pending[$k].IsCompleted) { continue }
+      $any = $true
+      $line = $pending[$k].Result
+      if ($null -eq $line) { $pending.Remove($k); continue }
+      if ($k -eq 'out') { $line } else { [Console]::Error.WriteLine($line) }
+      $pending[$k] = $streams[$k].ReadLineAsync()
+    }
+    if ($any) { continue }
+    if ($proc.HasExited) {
+      if (-not $exited) { $exited = Get-Date } elseif (((Get-Date) - $exited).TotalSeconds -gt 1) { break }
+    }
+    Start-Sleep -Milliseconds 100
+  }
+} finally {
+  if (-not $proc.HasExited) { $proc.Kill(); $proc.WaitForExit(); $code = 0 } else { $code = $proc.ExitCode }
+}
+exit $code
+"""
+
+
+def cmd_frida(a):
+    """Push a Frida script, attach it to the game (or --process) for --for seconds, and stream
+    what it prints and send()s."""
+    g = game(a.game)
+    check_lock()
+    if not os.path.isfile(a.script):
+        die(f"no such file: {a.script}")
+    if a.duration != "inf" and not a.duration.replace(".", "", 1).isdigit():
+        die("--for takes seconds, or inf")
+    remote = f"{REMOTE_DIR}/{g['id']}/frida/{os.path.basename(a.script)}"
+    push(a.script, remote)
+    pre = (
+        f"$Script = {ps_str(win_rel(remote))}\n"
+        f"$For = {ps_str(a.duration)}\n"
+        f"$Target = {ps_str(a.process or '')}\n"
+        "$Extra = @(" + ", ".join(ps_str(x) for x in a.frida_args) + ")\n"
+    )
+    try:
+        return run_game_ps(g, pre + FRIDA_PS).returncode
+    except KeyboardInterrupt:
+        return 130
 
 
 # --- Ghidra on caprica -------------------------------------------------------------------------
@@ -1538,6 +1671,10 @@ def main():
     s.add_argument(
         "--no-stage", action="store_true", help="deploy only the profile's loader"
     )
+    s.add_argument(
+        "--repo",
+        help="checkout whose stage to deploy (default: as for bt dev)",
+    )
     s.set_defaults(fn=cmd_deploy)
 
     s = sub.add_parser(
@@ -1553,6 +1690,11 @@ def main():
     )
     s.add_argument("game", choices=game_ids)
     s.add_argument("--no-build", action="store_true")
+    s.add_argument(
+        "--repo",
+        help="checkout to build (default: the one you are in if it is the profile's repo or a "
+        "worktree of it, else the profile's repo)",
+    )
     s.add_argument(
         "--restart", action="store_true", help="always stop, deploy and start"
     )
@@ -1585,6 +1727,24 @@ def main():
     s.add_argument("game", choices=game_ids)
     s.add_argument("-n", "--lines", type=int, default=60)
     s.set_defaults(fn=cmd_crash)
+
+    s = sub.add_parser(
+        "frida",
+        help="attach a Frida script to the running game for a while, streaming its output",
+    )
+    s.add_argument("game", choices=game_ids)
+    s.add_argument("script", help="a .js file on caprica")
+    s.add_argument(
+        "--for",
+        dest="duration",
+        default="10",
+        help="seconds to stay attached, or inf (default 10)",
+    )
+    s.add_argument(
+        "--process", help="attach to this process (name or pid) instead of the game"
+    )
+    s.add_argument("frida_args", nargs="*", help="after --: more arguments for frida")
+    s.set_defaults(fn=cmd_frida)
 
     s = sub.add_parser(
         "lock",
@@ -1636,6 +1796,9 @@ def main():
     s.set_defaults(fn=cmd_ghidra)
 
     a = p.parse_args()
+    # ssh and the build write straight to the terminal or pipe; bt's own lines must not wait in
+    # a buffer and come out after them (a pipe is block-buffered otherwise)
+    sys.stdout.reconfigure(line_buffering=True)
     sys.exit(a.fn(a))
 
 
