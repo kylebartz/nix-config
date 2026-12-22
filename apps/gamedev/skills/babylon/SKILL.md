@@ -10,7 +10,7 @@ static analysis stay on caprica; Babylon is only the target. Drive it with `bt` 
 
 ## Commands
 
-- `bt status [--json]`: reachable? Windows-MCP running? SSH shell?
+- `bt status [--json]`: reachable? Windows-MCP running? SSH shell? Who holds the lock?
 - `bt wake --wait`: Wake-on-LAN, then wait for SSH. Babylon may be asleep; waking it is fine.
 - `bt exec '<PowerShell>'`, `bt exec -f script.ps1`, or a script on stdin: runs Windows
   PowerShell 5.1 on Babylon. Quoting, error output and exit codes are handled (exit 254 = the
@@ -22,6 +22,21 @@ static analysis stay on caprica; Babylon is only the target. Drive it with `bt` 
   caprica otherwise, and caprica's firewall must not be changed: this is the only way. Run it
   in the background; it refuses a port already listening on Babylon.
 - `bt provision`: report drift from Babylon's declared setup; `--apply` only when asked.
+
+## One session at a time
+
+Babylon has one desktop and runs one game at a time, so one agent session drives it at a time.
+`bt game <id> start` and `bt dev <id>` take the lock for your session (or renew it), and
+`bt game <id> stop` releases it. While another session holds it, those and every other command
+that changes a game (`deploy`, `undeploy`, `snippet`, `saves restore`, `mod reload|load|unload`)
+exit 4 and say who holds it. Read-only commands (`status`, `game <id> status`, `logs`, `crash`,
+`mod status|log`, `saves list`, the `babylon` MCP for looking) always work.
+
+- `bt lock [status|take|release]`: see, take (`--reason`) or release it by hand. Release it
+  when you are done with Babylon even if the game keeps running.
+- A lock whose Claude Code session has exited is stale; the next `take` takes it over by
+  itself. `bt lock break` removes anyone's lock: only when its session is clearly gone and
+  wasn't detected, or Kyle says so. Never break a lock to get your work done faster.
 
 ## Games
 
@@ -60,14 +75,13 @@ If `start` times out, Steam is probably showing a dialog: look with the `babylon
 Don't hand-roll `ssh babylon ...`: the SSH shell is PowerShell 7, which hides native exit codes,
 and `scp` needs `-S $(command -v ssh)` inside Orca's sandbox. `bt` deals with both.
 
-## MCP servers
+## MCP server
 
-- `babylon`: Babylon's desktop (Windows-MCP): `Screenshot`, `Snapshot` (UI tree), `Click`,
-  `Type`, `Shortcut`, `App` (launch/switch), `Process`. Use it for anything that must happen in
-  the logged-in session, e.g. launching a game or seeing it. Commands run through `bt exec`
-  are not in that session and cannot show windows. Prefer `Screenshot` over `Snapshot` when you
-  only need to see the screen.
-- `ghidra`: ReVa inside Ghidra on caprica. Only available while Kyle has Ghidra open.
+`babylon`: Babylon's desktop (Windows-MCP): `Screenshot`, `Snapshot` (UI tree), `Click`,
+`Type`, `Shortcut`, `App` (launch/switch), `Process`. Use it for anything that must happen in
+the logged-in session, e.g. launching a game or seeing it. Commands run through `bt exec` are
+not in that session and cannot show windows. Prefer `Screenshot` over `Snapshot` when you only
+need to see the screen.
 
 ## Tools on Babylon
 
@@ -100,7 +114,10 @@ with a built-in one (game-mod-libs' tests use APQuest).
 
 - Ghidra (with ReVa) is the disassembler; don't use IDA. Ghidra projects live in the project's
   gitignored `local/`; findings go into the project's `research/` as text, which is the source
-  of truth. Kyle opens Ghidra; the `ghidra` MCP only works while it is running.
+  of truth.
+- Ghidra runs on demand for you: `bt ghidra start <project> <program>`, then
+  `bt ghidra call <tool> '<json>'`, `bt ghidra stop` when done. Read
+  [ghidra.md](ghidra.md) before using it: commands, the tools that matter, and pitfalls.
 - ImHex for binary files and save formats.
 - Game files and anything generated from them (SDK dumps, databases) stay in `local/`, never
   committed. Get them with `bt pull`; never modify the installed game's own files.

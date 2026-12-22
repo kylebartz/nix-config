@@ -4,10 +4,12 @@
 {
   flake.modules.homeManager.gamedev = {
     lib,
+    outputs,
     pkgs,
     ...
   }: let
-    ghidra = pkgs.ghidra.withExtensions (e: [e.reva]);
+    # with ReVa; the same Ghidra `bt ghidra` runs headless
+    inherit (outputs.packages.${pkgs.stdenv.hostPlatform.system}.bt) ghidra;
     # Ghidra's settings stay its own (it rewrites these files); activation only pins the few
     # keys below into them: the user agreement is accepted, and ReVa's MCP server runs in the
     # project window. ReVa has no plugin package Ghidra knows, so it is saved under
@@ -59,7 +61,7 @@
     '';
   in {
     home.packages = [
-      # ReVa serves Ghidra to agents over MCP (localhost:8080, see mcp.nix)
+      # ReVa serves Ghidra to agents on localhost:8080 (`bt ghidra`, see _bt/bt.py)
       ghidra
       pkgs.imhex
     ];

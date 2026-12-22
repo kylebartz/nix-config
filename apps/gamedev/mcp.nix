@@ -15,9 +15,9 @@
       # the logged-in session. Unavailable (fails fast) while Babylon sleeps.
       babylon.command = bt;
       babylon.args = ["mcp" "windows"];
-      # ReVa inside the Ghidra GUI on caprica (tools.nix): decompilation, xrefs, renaming,
-      # types. Available while Ghidra is open with a program loaded.
-      ghidra.url = "http://localhost:8080/mcp/message";
+      # No entry for ReVa (Ghidra): harnesses connect to MCP servers only when a session starts,
+      # and Ghidra runs on demand, so agents reach it with `bt ghidra call` instead (skill:
+      # skills/babylon/ghidra.md).
     };
 
     programs.claude-code.skills.babylon = ./skills/babylon;

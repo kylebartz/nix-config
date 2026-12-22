@@ -1,7 +1,9 @@
 # bt is a stdlib-only Python script; the wrapper supplies its configuration. ssh and scp come from
 # PATH on purpose: Orca's FHS sandbox provides an ssh wrapper that the Nix openssh would bypass.
 {
+  bash,
   fetchurl,
+  ghidra,
   lib,
   makeWrapper,
   mcp-proxy,
@@ -35,14 +37,19 @@
       loader = profile.loader // {file = "${loaders.${profile.loader.kind}}";};
     };
 
+  # Ghidra with ReVa (its MCP server), for `bt ghidra`; ../tools.nix puts this one on PATH too
+  ghidraReva = ghidra.withExtensions (e: [e.reva]);
+
   # game profiles: ../_games/<id>.nix, one per game
   games = lib.mapAttrs' (file: _: lib.nameValuePair (lib.removeSuffix ".nix" file) (withLoader (import ../_games/${file}))) (builtins.readDir ../_games);
 in
   runCommand "bt" {
     nativeBuildInputs = [makeWrapper];
     meta.mainProgram = "bt";
+    passthru.ghidra = ghidraReva;
   } ''
     install -Dm644 ${./bt.py} $out/libexec/bt.py
+    install -Dm644 ${./ghidra/BtRevaServe.java} $out/libexec/ghidra/BtRevaServe.java
     makeWrapper ${lib.getExe python3} $out/bin/bt \
       --add-flags "-I $out/libexec/bt.py" \
       --suffix PATH : ${lib.makeBinPath [wakeonlan]} \
@@ -50,5 +57,8 @@ in
       --set BT_MACS "34:5a:60:61:8e:ea 80:61:5f:10:e6:ad" \
       --set BT_WINGET_CONFIG ${../babylon/configuration.winget} \
       --set BT_MCP_PROXY ${lib.getExe mcp-proxy} \
+      --set BT_GHIDRA_HEADLESS ${ghidraReva}/bin/ghidra-analyzeHeadless \
+      --set BT_GHIDRA_SCRIPTS $out/libexec/ghidra \
+      --set BT_SH ${lib.getExe bash} \
       --set-default BT_GAMES ${writeText "bt-games.json" (builtins.toJSON games)}
   ''

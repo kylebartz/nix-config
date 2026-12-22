@@ -36,6 +36,7 @@
           "*.toml"
           "*.svg"
           "*.xml"
+          "*.java"
           "*.pub"
           "*.ustx"
           "*.colortheme"

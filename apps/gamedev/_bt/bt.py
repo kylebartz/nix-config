@@ -9,6 +9,9 @@ Configuration comes from the wrapper's environment (see package.nix):
   BT_WINGET_CONFIG  winget configuration applied by `bt provision`
   BT_MCP_PROXY      mcp-proxy binary, for `bt mcp`
   BT_GAMES          JSON file of game profiles (see ../_games), for the game commands
+  BT_GHIDRA_HEADLESS  Ghidra's analyzeHeadless (with ReVa), for `bt ghidra`
+  BT_GHIDRA_SCRIPTS   folder holding BtRevaServe.java (./ghidra), for `bt ghidra`
+  BT_SH             a POSIX shell, for the Ghidra unit's ExecStop
 """
 
 import argparse
@@ -1146,6 +1149,305 @@ def cmd_crash(a):
     return run_game_ps(g, f"$Lines = {a.lines}\n" + CRASH_PS).returncode
 
 
+# --- Ghidra on caprica -------------------------------------------------------------------------
+#
+# ReVa (Ghidra's MCP server) headless, for agents: analyzeHeadless opens one program of a Ghidra
+# project and runs BtRevaServe.java, which serves ReVa on 127.0.0.1:8080 until asked to stop;
+# then analyzeHeadless saves the program. It runs as a transient user unit, so it outlives the
+# agent's shell, stops cleanly with it, and costs nothing while not started. Agents call its tools
+# with `bt ghidra call`, which also reaches ReVa in the Ghidra GUI (same port): no harness has an
+# MCP entry for it, since harnesses connect those only when a session starts.
+
+GHIDRA_HEADLESS = os.environ.get("BT_GHIDRA_HEADLESS", "ghidra-analyzeHeadless")
+GHIDRA_SCRIPTS = os.environ.get("BT_GHIDRA_SCRIPTS", "")
+GHIDRA_UNIT = "bt-ghidra"
+GHIDRA_PORT = 8080  # ReVa's default, in the GUI too
+GHIDRA_STATE = os.path.join(LOCK_DIR, "ghidra.json")
+GHIDRA_STOP = os.path.join(LOCK_DIR, "ghidra.stop")
+SH = os.environ.get("BT_SH", "sh")
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def systemctl(*args, **kw):
+    return subprocess.run(["systemctl", "--user", *args], **kw)
+
+
+def ghidra_unit():
+    r = systemctl(
+        "show",
+        GHIDRA_UNIT,
+        "-p",
+        "ActiveState",
+        "-p",
+        "MainPID",
+        "-p",
+        "MemoryCurrent",
+        "-p",
+        "ActiveEnterTimestamp",
+        capture_output=True,
+        text=True,
+    )
+    return dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+
+
+def ghidra_running():
+    return ghidra_unit().get("ActiveState") in ("active", "activating", "deactivating")
+
+
+def ghidra_journal(lines):
+    r = subprocess.run(
+        [
+            "journalctl",
+            "--user",
+            "-u",
+            GHIDRA_UNIT,
+            "-n",
+            str(lines),
+            "-o",
+            "cat",
+            "--no-pager",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return r.stdout
+
+
+def find_project(path):
+    """(folder, name) of a Ghidra project given as its .gpr file or the folder holding it."""
+    path = os.path.abspath(os.path.expanduser(path))
+    if path.endswith(".gpr"):
+        if not os.path.isfile(path):
+            die(f"no Ghidra project at {path}")
+        return os.path.dirname(path), os.path.basename(path)[: -len(".gpr")]
+    if not os.path.isdir(path):
+        die(f"no Ghidra project at {path}")
+    gprs = sorted(f for f in os.listdir(path) if f.endswith(".gpr"))
+    if len(gprs) != 1:
+        die(
+            f"{path} holds {len(gprs)} Ghidra projects ({', '.join(gprs) or 'none'}): name the .gpr"
+        )
+    return path, gprs[0][: -len(".gpr")]
+
+
+def ghidra_start(a):
+    folder, name = find_project(a.project)
+    program = "/" + a.program.strip("/")
+    state = {
+        "project": os.path.join(folder, name + ".gpr"),
+        "program": program,
+        "url": f"http://127.0.0.1:{GHIDRA_PORT}/mcp/message",
+    }
+    if ghidra_running():
+        cur = read_json(GHIDRA_STATE) or {}
+        if (cur.get("project"), cur.get("program")) == (
+            state["project"],
+            program,
+        ):
+            print(f"already serving {program} of {state['project']}")
+            return 0
+        die(
+            f"already serving {cur.get('program')} of {cur.get('project')}: bt ghidra stop first"
+        )
+    if port_open(GHIDRA_PORT):
+        die(
+            f"something already listens on 127.0.0.1:{GHIDRA_PORT}: Ghidra's GUI with ReVa? "
+            "Use that, or close it first"
+        )
+    if not GHIDRA_SCRIPTS:
+        die("BtRevaServe.java's folder is not configured (BT_GHIDRA_SCRIPTS)")
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(GHIDRA_STOP)
+    # analyzeHeadless takes the program's folder after the project name
+    parent, _, file = program.rpartition("/")
+    # ExecStop asks the script to stop and waits for analyzeHeadless to save and exit; systemd
+    # only signals what is left after that (or after TimeoutStopSec)
+    stop = f"{SH} -c ': > {GHIDRA_STOP}; while kill -0 $MAINPID 2>/dev/null; do sleep 0.2; done'"
+    systemctl("reset-failed", GHIDRA_UNIT, stderr=subprocess.DEVNULL)
+    cmd = [
+        "systemd-run",
+        "--user",
+        "--collect",
+        "--quiet",
+        f"--unit={GHIDRA_UNIT}",
+        f"--description=bt ghidra: {program} of {state['project']}",
+        "-p",
+        "TimeoutStopSec=180",
+        "-p",
+        f"ExecStop={stop}",
+        f"--setenv=BT_GHIDRA_STOP={GHIDRA_STOP}",
+        GHIDRA_HEADLESS,
+        folder,
+        name + parent,
+        "-process",
+        file,
+        "-scriptPath",
+        GHIDRA_SCRIPTS,
+        "-postScript",
+        "BtRevaServe.java",
+    ]
+    if not a.analyze:
+        cmd.append("-noanalysis")
+    if subprocess.run(cmd).returncode != 0:
+        die("could not start the Ghidra unit")
+    state["since"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    with open(GHIDRA_STATE, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    deadline = time.monotonic() + a.timeout
+    while not port_open(GHIDRA_PORT):
+        if not ghidra_running():
+            print(ghidra_journal(30), file=sys.stderr, end="")
+            die(f"Ghidra exited before serving {program} (its log is above)")
+        if time.monotonic() > deadline:
+            die(
+                f"ReVa did not come up within {a.timeout}s; see bt ghidra log, then bt ghidra stop"
+            )
+        time.sleep(1)
+    print(
+        f"serving {program} of {state['project']} on {state['url']}: bt ghidra call <tool> "
+        "'<json>'; bt ghidra stop when done"
+    )
+    return 0
+
+
+class Mcp:
+    """A minimal client for ReVa's streamable-HTTP MCP endpoint, for `bt ghidra tools|call`."""
+
+    def __init__(self, url):
+        self.url, self.session, self.next_id = url, None, 1
+        self.request(
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "bt", "version": "1"},
+            },
+        )
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def send(self, msg):
+        import urllib.request
+
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        req = urllib.request.Request(self.url, json.dumps(msg).encode(), headers)
+        with urllib.request.urlopen(req, timeout=600) as r:
+            self.session = r.headers.get("Mcp-Session-Id") or self.session
+            body = r.read().decode()
+            if r.headers.get("Content-Type", "").startswith("text/event-stream"):
+                data = [
+                    line[5:] for line in body.splitlines() if line.startswith("data:")
+                ]
+                body = data[-1] if data else ""
+        return json.loads(body) if body.strip() else None
+
+    def request(self, method, params=None):
+        msg = {"jsonrpc": "2.0", "id": self.next_id, "method": method}
+        if params is not None:
+            msg["params"] = params
+        self.next_id += 1
+        reply = self.send(msg)
+        if reply is None or "error" in reply:
+            die(f"{method}: {(reply or {}).get('error', 'no reply')}")
+        return reply["result"]
+
+
+def ghidra_client():
+    if not port_open(GHIDRA_PORT):
+        die(
+            "nothing serves ReVa on 127.0.0.1:8080: bt ghidra start <project> <program> first"
+        )
+    return Mcp(f"http://127.0.0.1:{GHIDRA_PORT}/mcp/message")
+
+
+def cmd_ghidra(a):
+    if a.action == "start":
+        return ghidra_start(a)
+    if a.action == "tools":
+        for tool in ghidra_client().request("tools/list")["tools"]:
+            if a.verbose:
+                print(f"{tool['name']}\n  {tool.get('description', '').strip()}")
+                print(
+                    "  arguments: "
+                    + json.dumps(tool.get("inputSchema", {}).get("properties", {}))
+                )
+            else:
+                print(
+                    f"{tool['name']:34} {tool.get('description', '').strip().splitlines()[0][:90]}"
+                )
+        return 0
+    if a.action == "call":
+        try:
+            args = json.loads(a.arguments)
+        except ValueError as e:
+            die(f"arguments are not JSON: {e}")
+        result = ghidra_client().request(
+            "tools/call", {"name": a.tool, "arguments": args}
+        )
+        for item in result.get("content", []):
+            print(item.get("text", json.dumps(item)))
+        return 1 if result.get("isError") else 0
+    if a.action == "stop":
+        if not ghidra_running():
+            print("Ghidra (headless) is not running")
+            return 0
+        # blocks until analyzeHeadless has saved and exited (the unit's ExecStop)
+        rc = systemctl("stop", GHIDRA_UNIT).returncode
+        saved = "Save succeeded" in ghidra_journal(15)
+        print("stopped" + (", program saved" if saved else ""))
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(GHIDRA_STATE)
+        return rc
+    if a.action == "log":
+        if a.follow:
+            try:
+                return subprocess.run(
+                    [
+                        "journalctl",
+                        "--user",
+                        "-u",
+                        GHIDRA_UNIT,
+                        "-o",
+                        "cat",
+                        "-n",
+                        str(a.lines),
+                        "-f",
+                    ]
+                ).returncode
+            except KeyboardInterrupt:
+                return 130
+        print(ghidra_journal(a.lines), end="")
+        return 0
+    unit = ghidra_unit()
+    running = ghidra_running()
+    status = {"running": running}
+    if running:
+        status.update(read_json(GHIDRA_STATE) or {})
+        status["serving"] = port_open(GHIDRA_PORT)
+        status["pid"] = int(unit.get("MainPID") or 0)
+        mem = unit.get("MemoryCurrent", "")
+        if mem.isdigit():
+            status["memoryMB"] = int(mem) // (1 << 20)
+    if a.json:
+        print(json.dumps(status))
+    else:
+        for k, v in status.items():
+            print(f"{k:10} {v}")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(
         prog="bt", description="Drive Babylon, the Windows game PC."
@@ -1297,6 +1599,41 @@ def main():
     )
     s.add_argument("--reason", help="for take: what the lock is for")
     s.set_defaults(fn=cmd_lock)
+
+    s = sub.add_parser(
+        "ghidra",
+        help="serve a program of a Ghidra project to agents (ReVa, headless) on caprica",
+    )
+    gsub = s.add_subparsers(dest="action", required=True)
+    g = gsub.add_parser("start", help="open a program and serve ReVa on 127.0.0.1:8080")
+    g.add_argument("project", help="the project's .gpr, or the folder holding it")
+    g.add_argument("program", help="the program's path in the project, e.g. /Game.exe")
+    g.add_argument(
+        "--analyze", action="store_true", help="run Ghidra's auto-analysis first"
+    )
+    g.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        help="seconds to wait for ReVa (default 600)",
+    )
+    g = gsub.add_parser("stop", help="save the program and stop")
+    g = gsub.add_parser("status", help="is it running, on what, and how big")
+    g.add_argument("--json", action="store_true")
+    g = gsub.add_parser(
+        "tools", help="list ReVa's tools (-v: with descriptions and arguments)"
+    )
+    g.add_argument("-v", "--verbose", action="store_true")
+    g = gsub.add_parser(
+        "call",
+        help="call a ReVa tool (headless or in the GUI), print its result",
+    )
+    g.add_argument("tool", help="e.g. get-decompilation")
+    g.add_argument("arguments", nargs="?", default="{}", help="JSON object")
+    g = gsub.add_parser("log", help="show (or -f follow) Ghidra's output")
+    g.add_argument("-f", "--follow", action="store_true")
+    g.add_argument("-n", "--lines", type=int, default=50)
+    s.set_defaults(fn=cmd_ghidra)
 
     a = p.parse_args()
     sys.exit(a.fn(a))
