@@ -43,9 +43,10 @@
   # Should remove dependency on host as input
   usersFor = tier: let
     nixosUsers = mapAttrs (_name: _value: tier cfg.users) host.users;
-    homeManagerUsers = lib.mapAttrs' (name: value:
-      lib.nameValuePair name (tier value.home.preserve))
-    (lib.filterAttrs (_name: value: value ? home.preserve) (config.home-manager.users or {}));
+    homeManagerUsers =
+      lib.mapAttrs' (name: value:
+        lib.nameValuePair name (tier value.home.preserve))
+      (lib.filterAttrs (_name: value: value ? home.preserve) (config.home-manager.users or {}));
   in
     builtins.zipAttrsWith (_user: userConfigs:
       builtins.zipAttrsWith (_: flatten) userConfigs)

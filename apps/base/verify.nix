@@ -83,9 +83,9 @@
     ephemeral =
       config.preserve.system.ephemeral
       ++ lib.concatLists (lib.mapAttrsToList (name: user:
-        map (p: "${user.home}/${p}") (config.preserve.users.ephemeral
-          ++ ((config.home-manager.users or {}).${name}.home.preserve.ephemeral or [])))
-      normalUsers);
+          map (p: "${user.home}/${p}") (config.preserve.users.ephemeral
+            ++ ((config.home-manager.users or {}).${name}.home.preserve.ephemeral or [])))
+        normalUsers);
 
     # Preserved paths per preserve root, minus the `_intermediate` parents preservation adds itself.
     preserved = lib.mapAttrs (_root: v: let

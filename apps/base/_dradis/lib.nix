@@ -51,14 +51,15 @@ in {
 
   mkPackage = pkgs: rawCommands: let
     # The NixOS option fills these in; the flake package passes the command set as plain data.
-    commands = lib.mapAttrs (_: c:
-      {
-        group = "system";
-        usage = "";
-        runtimeInputs = [];
-      }
-      // c)
-    rawCommands;
+    commands =
+      lib.mapAttrs (_: c:
+        {
+          group = "system";
+          usage = "";
+          runtimeInputs = [];
+        }
+        // c)
+      rawCommands;
     # Shared by every command. The flake is the checkout we are standing in when it is a
     # nix-config one (worktrees included), otherwise $NH_FLAKE or ~/.nix-config.
     prelude = ''
@@ -80,22 +81,24 @@ in {
       }
     '';
 
-    bins = lib.mapAttrs (name: c:
-      pkgs.writeShellApplication {
-        name = "dradis-${name}";
-        runtimeInputs = c.runtimeInputs ++ [pkgs.git];
-        text = prelude + c.script;
-      })
-    commands;
+    bins =
+      lib.mapAttrs (name: c:
+        pkgs.writeShellApplication {
+          name = "dradis-${name}";
+          runtimeInputs = c.runtimeInputs ++ [pkgs.git];
+          text = prelude + c.script;
+        })
+      commands;
 
     inGroup = g: lib.filterAttrs (_: c: c.group == g) commands;
     usedGroups = lib.filter (g: inGroup g.name != {}) groups;
 
-    help = lib.concatMapStringsSep "\n" (g:
-      "echo; echo ${lib.escapeShellArg "${g.title}:"}\n"
-      + lib.concatStringsSep "\n" (lib.mapAttrsToList (name: c: "printf '  %-12s %-26s %s\\n' ${lib.escapeShellArgs [name c.usage c.description]}")
-        (inGroup g.name)))
-    usedGroups;
+    help =
+      lib.concatMapStringsSep "\n" (g:
+        "echo; echo ${lib.escapeShellArg "${g.title}:"}\n"
+        + lib.concatStringsSep "\n" (lib.mapAttrsToList (name: c: "printf '  %-12s %-26s %s\\n' ${lib.escapeShellArgs [name c.usage c.description]}")
+          (inGroup g.name)))
+      usedGroups;
 
     main = pkgs.writeShellApplication {
       name = "dradis";
