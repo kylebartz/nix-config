@@ -33,25 +33,7 @@
             fi
           ''}";
         };
-        # A nudge, not a boundary: patterns don't catch every way to spell a command.
-        # The shared agent instructions (agents.nix) carry the actual rules.
-        permissions.deny = [
-          # skipping hooks (-n is --no-verify for commit) bypasses the treefmt pre-commit hook
-          "Bash(*--no-verify*)"
-          "Bash(git commit -n*)"
-          "Bash(*core.hooksPath*)"
-          # identity is declared in Home Manager
-          "Bash(*user.name=*)"
-          "Bash(*user.email=*)"
-          "Bash(git config --global *)"
-          # CLAUDE_ENV_FILE runs whatever .envrc is allowed; trusting one stays a human decision
-          "Bash(*direnv allow*)"
-        ];
-        # Kyle approves these in the permission prompt, whatever the session's permission mode
-        permissions.ask = [
-          # deletes leftovers in /persist and /nobackup (snapshotted first, undoable for 30 days)
-          "Bash(*dradis prune*--yes*)"
-        ];
+        # command guardrails (deny/ask) are shared with every harness: agent-guardrails.nix
       };
 
       lspServers = {

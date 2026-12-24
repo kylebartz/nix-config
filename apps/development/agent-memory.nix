@@ -4,9 +4,8 @@
 # the shared root. Codex has no such memory, so a session-start hook hands it the index and the
 # instructions for writing to it.
 #
-# The hooks are machine-wide policy (Claude managed settings, Codex requirements.toml) rather than
-# user settings: Orca rewrites both harnesses' user hook files, and policy hooks run without Codex's
-# per-hook trust prompt. They run the user's own `agent-memory`, and do nothing for a user without it.
+# The hooks are agent policy (agent-policy.nix). They run the user's own `agent-memory`, and do
+# nothing for a user without it.
 {
   flake.modules.nixos.development = {pkgs, ...}: let
     hook = harness:
@@ -16,41 +15,32 @@
         exec "$bin" hook ${harness}
       '';
   in {
-    environment.etc = {
-      "claude-code/managed-settings.d/agent-memory.json".text = builtins.toJSON {
-        hooks.SessionStart = [
+    agents.policy.claude.hooks.SessionStart = [
+      {
+        hooks = [
           {
-            hooks = [
-              {
-                type = "command";
-                command = "${hook "claude"}";
-              }
-            ];
+            type = "command";
+            command = "${hook "claude"}";
           }
         ];
-      };
+      }
+    ];
 
-      "codex/hooks/agent-memory".source = hook "codex";
-      "codex/requirements.toml".source = (pkgs.formats.toml {}).generate "codex-requirements.toml" {
-        hooks = {
-          managed_dir = "/etc/codex/hooks";
-          # not on resume: the context is already in the resumed conversation
-          SessionStart = [
-            {
-              matcher = "^(startup|clear|compact)$";
-              hooks = [
-                {
-                  type = "command";
-                  command = "/etc/codex/hooks/agent-memory";
-                  # the hook caps MEMORY.md itself, as Claude Code does (200 lines, 25 KB)
-                  additionalContextLimit = 0;
-                }
-              ];
-            }
-          ];
-        };
-      };
-    };
+    environment.etc."codex/hooks/agent-memory".source = hook "codex";
+    # not on resume: the context is already in the resumed conversation
+    agents.policy.codex.hooks.SessionStart = [
+      {
+        matcher = "^(startup|clear|compact)$";
+        hooks = [
+          {
+            type = "command";
+            command = "/etc/codex/hooks/agent-memory";
+            # the hook caps MEMORY.md itself, as Claude Code does (200 lines, 25 KB)
+            additionalContextLimit = 0;
+          }
+        ];
+      }
+    ];
   };
 
   flake.modules.homeManager.development = {
