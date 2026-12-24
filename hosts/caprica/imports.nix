@@ -5,6 +5,7 @@
     zfs
     desktop
     programs
+    development
     browser
     gaming
     yubikey
