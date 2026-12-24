@@ -293,6 +293,7 @@ def release_lock():
         if cur:
             os.remove(LOCK_FILE)
             print(f"bt: released the {HOST} lock", file=sys.stderr)
+    close_tunnels()
 
 
 def cmd_lock(a):
@@ -308,6 +309,7 @@ def cmd_lock(a):
                 print(f"broke the lock of {describe(cur)}")
             else:
                 print("nobody holds the lock")
+        close_tunnels()
         return 0
     cur = read_lock()
     print(f"held by {describe(cur)}" if cur else "free")
@@ -319,6 +321,14 @@ def cmd_status(a):
     up = reachable()
     status = {"host": HOST, "reachable": up}
     status["lock"] = describe(cur) if cur else "free"
+    status["tunnels"] = (
+        ", ".join(
+            f"{gid} (127.0.0.1:{g['devhostPort']})"
+            for gid, g in sorted(GAMES.items())
+            if g.get("devhostPort") and unit_active(tunnel_unit(g["devhostPort"]))
+        )
+        or "none"
+    )
     if up:
         r = run_ps(
             "$t = Get-ScheduledTask -TaskName 'windows-mcp-server' -ErrorAction SilentlyContinue\n"
@@ -673,9 +683,24 @@ def cmd_game(a):
     elif a.action == "stop":
         check_lock()
     rc = game_ctl(g, a.action, backup=not a.no_backup, launch_args=" ".join(a.args))
+    if a.action == "start" and rc == 0:
+        auto_tunnel(g)
     if a.action == "stop" and rc == 0:
-        release_lock()
+        release_lock()  # closes the tunnel too
     return rc
+
+
+def auto_tunnel(g):
+    """Open the hot-reload host's forward after the game started; a failure is only a warning."""
+    if not g.get("devhostPort"):
+        return
+    try:
+        tunnel_up(g)
+    except SystemExit:
+        print(
+            f"bt: the game runs, but bt tunnel {g['id']} up failed (above)",
+            file=sys.stderr,
+        )
 
 
 def cmd_logs(a):
@@ -1082,6 +1107,7 @@ def cmd_dev(a):
             rc = game_ctl(g, "start", launch_args=launch)
     if rc != 0:
         return rc
+    auto_tunnel(g)
     if a.follow:
         a.name, a.lines = g.get("devLog", "game"), 50
         return cmd_logs(a)
@@ -1127,6 +1153,256 @@ def cmd_mod(a):
             pass
     print(reply, end="" if reply.endswith("\n") else "\n")
     return 1 if reply.startswith("error:") else 0
+
+
+# --- the hot-reload host's port on caprica -----------------------------------------------------
+#
+# The host listens on Babylon's 127.0.0.1 only. Tools on caprica that talk to it themselves (a mod
+# repo's test tasks) need it on caprica's 127.0.0.1:<devhostPort>: `bt tunnel` runs that ssh -L
+# forward in a transient user unit, bt-tunnel-<port>, so it outlives the shell that opened it and
+# can be found and stopped by name. The forward belongs to the session holding the lock: the
+# unit's own process ends the forward as soon as that session no longer holds it (released,
+# broken, or its session ended), and `bt game <id> stop` closes it at once.
+
+TUNNEL_PROBE_TIMEOUT = 10
+
+
+def tunnel_port(g):
+    port = g.get("devhostPort")
+    if not port:
+        die(f"{g['name']} has no devhostPort in its profile")
+    return port
+
+
+def tunnel_unit(port):
+    return f"bt-tunnel-{port}"
+
+
+def tunnel_state_file(port):
+    return os.path.join(LOCK_DIR, f"tunnel-{port}.json")
+
+
+def unit_active(unit):
+    r = systemctl("show", unit, "-p", "ActiveState", capture_output=True, text=True)
+    return r.stdout.strip() in ("ActiveState=active", "ActiveState=activating")
+
+
+def probe(port):
+    """What answers on caprica's 127.0.0.1:<port>: 'refused' (nothing listens here), 'answers'
+    (the host replied to `status`), 'closed' (the forward is up but ssh found nothing listening on
+    Babylon) or 'stuck' (no reply: the connection to Babylon is dead, or the host is hung)."""
+    try:
+        sock = socket.create_connection(("127.0.0.1", port), timeout=1)
+    except OSError:
+        return "refused"
+    with sock:
+        sock.settimeout(TUNNEL_PROBE_TIMEOUT)
+        try:
+            sock.sendall(b"status\n")
+            return "answers" if sock.recv(1) else "closed"
+        except TimeoutError:
+            return "stuck"
+        except OSError:
+            return "closed"
+
+
+def listener(port):
+    """Who listens on caprica's 127.0.0.1:<port>, as ss prints it (for an error message)."""
+    r = subprocess.run(
+        ["ss", "-Hltnp", f"sport = :{port}"], capture_output=True, text=True
+    )
+    return " ".join(r.stdout.split()) or "unknown"
+
+
+def tunnel_report(g, port, state):
+    where = f"caprica 127.0.0.1:{port} -> {HOST} 127.0.0.1:{port}"
+    return {
+        "answers": f"up: {where}; the hot-reload host answers",
+        "closed": f"up: {where}; nothing listens on {HOST} yet (is {g['name']} running "
+        "with the hot-reload host deployed?)",
+        "stuck": f"up: {where}; but no reply within {TUNNEL_PROBE_TIMEOUT}s (host busy, "
+        "or the connection is dead: bt tunnel up replaces it)",
+    }[state]
+
+
+def tunnel_up(g, quiet=False):
+    """Open the forward for this session (idempotent), taking the lock; returns 0 if it is up."""
+    port = tunnel_port(g)
+    unit = tunnel_unit(port)
+    with locked():
+        cur = read_lock()
+        mine = cur and cur["session"] == me()["session"]
+    take_lock(None if mine else f"`bt tunnel {g['id']} up`")
+    session = me()["session"]
+    if unit_active(unit):
+        cur = read_json(tunnel_state_file(port)) or {}
+        state = probe(port)
+        if cur.get("session") == session and state in ("answers", "closed"):
+            if not quiet:
+                print(tunnel_report(g, port, state))
+            return 0
+        why = (
+            "it belongs to another session"
+            if cur.get("session") != session
+            else f"it does not work ({state})"
+        )
+        print(f"bt: replacing the forward on port {port}: {why}", file=sys.stderr)
+        systemctl("stop", unit)
+    if port_open(port):
+        die(
+            f"something else already listens on caprica's 127.0.0.1:{port}: {listener(port)}\n"
+            "bt: a hand-made ssh -L? Stop it (bt tunnel down only stops bt's own forward)"
+        )
+    systemctl("reset-failed", unit, stderr=subprocess.DEVNULL)
+    r = subprocess.run(
+        [
+            "systemd-run",
+            "--user",
+            "--collect",
+            "--quiet",
+            f"--unit={unit}",
+            f"--description=bt tunnel: {g['name']} hot-reload host, caprica "
+            f"127.0.0.1:{port} -> {HOST} 127.0.0.1:{port}, for {session}",
+            f"--setenv=BT_HOST={HOST}",
+            sys.executable,
+            "-I",
+            os.path.abspath(__file__),
+            "_tunnel-serve",
+            str(port),
+            session,
+        ]
+    )
+    if r.returncode != 0:
+        die(f"could not start the {unit} unit")
+    with open(tunnel_state_file(port), "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "game": g["id"],
+                "session": session,
+                "since": datetime.datetime.now()
+                .astimezone()
+                .isoformat(timespec="seconds"),
+            },
+            f,
+        )
+    deadline = time.monotonic() + 15
+    while not port_open(port):
+        if not unit_active(unit) or time.monotonic() > deadline:
+            systemctl("stop", unit, stderr=subprocess.DEVNULL)
+            log = subprocess.run(
+                ["journalctl", "--user", "-u", unit, "-n", "20", "-o", "cat"],
+                capture_output=True,
+                text=True,
+            ).stdout
+            print(log, file=sys.stderr, end="")
+            die(f"could not open the forward to {HOST}'s port {port}")
+        time.sleep(0.2)
+    if not quiet:
+        print(tunnel_report(g, port, probe(port)))
+    return 0
+
+
+def tunnel_down(port, quiet=False):
+    """Close bt's forward on <port>, if one is open; never touches anything else."""
+    unit = tunnel_unit(port)
+    was = unit_active(unit)
+    if was:
+        systemctl("stop", unit)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(tunnel_state_file(port))
+    if not quiet or was:
+        print(
+            f"closed the forward on caprica's 127.0.0.1:{port}"
+            if was
+            else f"no forward of bt's is open on port {port}"
+        )
+    if port_open(port):
+        print(
+            f"bt: something else still listens on 127.0.0.1:{port}: {listener(port)}",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def close_tunnels():
+    """Close every bt forward (when the lock is released: nothing may use Babylon any more)."""
+    for g in GAMES.values():
+        port = g.get("devhostPort")
+        if port and unit_active(tunnel_unit(port)):
+            tunnel_down(port, quiet=True)
+
+
+def cmd_tunnel(a):
+    g = game(a.game)
+    port = tunnel_port(g)
+    if a.action == "up":
+        return tunnel_up(g)
+    if a.action == "down":
+        if unit_active(tunnel_unit(port)):
+            check_lock()
+        return tunnel_down(port)
+    if not unit_active(tunnel_unit(port)):
+        other = (
+            f"; but something else listens there: {listener(port)}"
+            if port_open(port)
+            else ""
+        )
+        print(f"down: no forward of bt's on caprica's 127.0.0.1:{port}{other}")
+        return 1
+    state = probe(port)
+    owner = (read_json(tunnel_state_file(port)) or {}).get("session", "?")
+    print(
+        f"{tunnel_report(g, port, state)} (session {owner})"
+        if state != "refused"
+        else f"starting or failing: {tunnel_unit(port)} is active but nothing listens yet"
+    )
+    return 0 if state in ("answers", "closed") else 1
+
+
+def cmd_tunnel_serve(a):
+    """The unit's process: run the ssh forward while session <a.session> holds the lock."""
+
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    proc = subprocess.Popen(
+        [
+            "ssh",
+            *SSH_OPTS,
+            "-N",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            # a dead connection (Babylon asleep or rebooted) ends ssh within ~30 s
+            "-o",
+            "ServerAliveInterval=10",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-L",
+            f"127.0.0.1:{a.port}:127.0.0.1:{a.port}",
+            HOST,
+        ],
+        stdin=subprocess.DEVNULL,
+    )
+    try:
+        while proc.poll() is None:
+            cur = read_lock()
+            if not cur or cur["session"] != a.session or stale(cur):
+                print(
+                    f"session {a.session} no longer holds the lock; closing the forward"
+                )
+                return 0
+            time.sleep(2)
+        print(f"ssh exited ({proc.returncode})")
+        return proc.returncode or 1
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
 
 
 # --- UAL C++ snippets --------------------------------------------------------------------------
@@ -1863,6 +2139,23 @@ def main():
         "--port", type=int, help="default: the profile's devhostPort (27050)"
     )
     s.set_defaults(fn=cmd_mod)
+
+    s = sub.add_parser(
+        "tunnel",
+        help="open (up), check (status) or close (down) the hot-reload host's port on caprica's "
+        "127.0.0.1, for tools that talk to it themselves",
+    )
+    s.add_argument("game", choices=game_ids)
+    s.add_argument(
+        "action", nargs="?", default="status", choices=["status", "up", "down"]
+    )
+    s.set_defaults(fn=cmd_tunnel)
+
+    # the process of a bt-tunnel-<port> unit (bt tunnel up starts it)
+    s = sub.add_parser("_tunnel-serve")
+    s.add_argument("port", type=int)
+    s.add_argument("session")
+    s.set_defaults(fn=cmd_tunnel_serve)
 
     s = sub.add_parser(
         "snippet", help="put a UAL .cxx snippet into the loader's scripts folder"

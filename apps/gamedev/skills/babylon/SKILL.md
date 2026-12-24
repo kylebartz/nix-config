@@ -10,7 +10,8 @@ static analysis stay on caprica; Babylon is only the target. Drive it with `bt` 
 
 ## Commands
 
-- `bt status [--json]`: reachable? Windows-MCP running? SSH shell? Who holds the lock?
+- `bt status [--json]`: reachable? Windows-MCP running? SSH shell? Who holds the lock? Which
+  `bt tunnel`s are open?
 - `bt wake --wait`: Wake-on-LAN, then wait for SSH. Babylon may be asleep; waking it is fine.
 - `bt exec '<PowerShell>'`, `bt exec -f script.ps1`, or a script on stdin: runs Windows
   PowerShell 5.1 on Babylon. Quoting, error output and exit codes are handled (exit 254 = the
@@ -20,7 +21,8 @@ static analysis stay on caprica; Babylon is only the target. Drive it with `bt` 
 - `bt forward <port> [--remote P]`: make caprica's `127.0.0.1:<port>` reachable on Babylon as
   `127.0.0.1:<port>` (an SSH reverse tunnel) until Ctrl-C or SIGTERM. Babylon cannot reach
   caprica otherwise, and caprica's firewall must not be changed: this is the only way. Run it
-  in the background; it refuses a port already listening on Babylon.
+  in the background; it refuses a port already listening on Babylon. For the other direction
+  (a port on Babylon reachable on caprica) use `bt tunnel`, below.
 - `bt provision`: report drift from Babylon's declared setup; `--apply` only when asked.
 
 ## One session at a time
@@ -33,7 +35,8 @@ exit 4 and say who holds it. Read-only commands (`status`, `game <id> status`, `
 `mod status|log`, `saves list`, the `babylon` MCP for looking) always work.
 
 - `bt lock [status|take|release]`: see, take (`--reason`) or release it by hand. Release it
-  when you are done with Babylon even if the game keeps running.
+  when you are done with Babylon even if the game keeps running. Releasing (or breaking) the
+  lock also closes any `bt tunnel`.
 - A lock whose Claude Code session has exited is stale; the next `take` takes it over by
   itself. `bt lock break` removes anyone's lock: only when its session is clearly gone and
   wasn't detected, or Kyle says so. Never break a lock to get your work done faster.
@@ -58,6 +61,17 @@ it is installed, its saves, logs and crash reports, the plugin loader it uses (p
   between a worktree and the main checkout restarts a running game.
 - `bt mod <id> status|reload|load|unload|log [n]`: talk to the hot-reload host in the
   running game (port `devhostPort`, default 27050). Fails at once if nothing listens.
+- `bt tunnel <id> [status|up|down]`: the hot-reload host listens on Babylon's 127.0.0.1 only;
+  `up` forwards caprica's `127.0.0.1:<devhostPort>` to it, for tools that talk to the host
+  themselves (code-vein-ap's `task host -- <command>` and `task game-test`, which default to
+  127.0.0.1:27050: no `HOST_PORT` needed; run them in its dev shell, e.g.
+  `nix develop --command task game-test`). `bt game <id> start` and `bt dev <id>` open it for
+  you, and `bt game <id> stop` (or releasing the lock) closes it, so normally you never call
+  it. The forward runs in the user unit `bt-tunnel-<port>` and belongs to the session holding
+  the lock: `up` takes the lock, and the forward closes itself once your session no longer
+  holds it. `up` is idempotent and replaces a dead forward; `status` says whether the host
+  answers through it (exit 1 if it is down or stuck); `down` stops only bt's own forward. Don't
+  open one by hand with `ssh -L`: `up` refuses a port something else listens on.
 - `bt logs <id> [name] [-n N] [-f]`: tail a log named in the profile (`game`, `host`, `loader`).
 - `bt deploy <id> [stage] [--repo <path>]` / `bt undeploy <id>`: put a stage directory (a
   mirror of the game folder; default: the stage of the checkout `bt dev` would build) plus the profile's loader and its `scripts/global.ini` into the game; `--no-stage`
