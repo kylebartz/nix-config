@@ -25,6 +25,9 @@
         # HDR makes Moonlight request 10-bit streams even for SDR content, which is slower to
         # render, and HDR streams currently crash on Hyprland.
         hdr = false;
+        # Closing Moonlight ends the session on the host instead of leaving it running until
+        # it's stopped from Vibepollo's UI. Costs resume: reconnecting starts a fresh session.
+        quitAppAfter = true;
       };
 
       # Discord only recognizes audio from PulseAudio sources, not native PipeWire ones, even
