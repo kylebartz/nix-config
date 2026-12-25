@@ -21,18 +21,7 @@
           commit = "";
           pr = "";
         };
-        env = {
-          ENABLE_LSP_TOOL = "1";
-          # Claude's Bash tool runs non-interactive bash, which never reaches the interactive
-          # direnv hook. Claude runs this file ahead of every Bash command, so each one loads
-          # the nearest allowed .envrc. (Not BASH_ENV: every command first sources the shell
-          # snapshot taken at session start, whose PATH replaced the devshell's.)
-          CLAUDE_ENV_FILE = "${pkgs.writeText "claude-direnv-env.sh" ''
-            if command -v direnv >/dev/null 2>&1; then
-              eval "$(direnv export bash)"
-            fi
-          ''}";
-        };
+        env.ENABLE_LSP_TOOL = "1";
         # command guardrails (deny/ask) are shared with every harness: agent-guardrails.nix
       };
 
