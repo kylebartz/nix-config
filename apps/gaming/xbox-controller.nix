@@ -24,9 +24,12 @@
         "mt76x2u"
       ];
       extraModulePackages = with config.boot.kernelPackages; [
-        # Keep xone at 0.4.8: with 0.5.x the dongle loads but controllers never
-        # connect (seen with 0.5.0 in Dec 2025 and 0.5.8 in Dec 2026). Don't drop
-        # this pin in a flake update without testing a controller after a reboot.
+        # Keep xone at 0.4.8: after the 0.5.0 (Dec 2025) and 0.5.8 (Dec 2026)
+        # upgrades, controllers stopped connecting through this 02e6 dongle.
+        # Unconfirmed whether 0.5.x itself is at fault or the reboot bug in
+        # xone#227 (0.5.8 skips powering off the dongle on reboot, which can
+        # leave it deaf until a replug); 0.5.8 was never retried with a replug.
+        # See WORKAROUNDS.md.
         (xone.overrideAttrs (prev: {
           version = "0.4.8";
           src = prev.src.override {
